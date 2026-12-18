@@ -25,11 +25,18 @@ online). The code is a from-scratch Rust implementation that adds staged hardwar
 
 ## Screenshots
 
-Hardware diagnosis of an Enigma X1 board (PCIe link, raw DMA, verdict):
+DMA Doctor v1.2.2 output, rendered from the report of a real Full check on an Enigma X1
+board (firmware v4.13). Some repeated lines are left out.
+
+Hardware diagnosis: USB, FPGA connection with the firmware summary, PCIe link and raw DMA:
 
 ![Hardware diagnosis](docs/images/diagnose.png)
 
-MemProcFS initialization, latency and throughput tests, and the stress test running:
+Firmware details: decoded configuration space, PHY state, LeechCore settings and register dumps:
+
+![Firmware details](docs/images/firmware.png)
+
+MemProcFS initialization, latency, throughput and stress tests, and the summary:
 
 ![Benchmarks](docs/images/benchmarks.png)
 
