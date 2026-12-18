@@ -10,6 +10,7 @@
 //! None of these steps needs the target OS to be analysed, so they also work
 //! when MemProcFS cannot identify the target (e.g. a Linux target).
 
+use crate::firmware;
 use crate::leechcore::{self as lc, LcDevice, LcLib};
 use crate::native::{self, NativeLibs};
 use crate::ui::{self, Grade};
@@ -86,7 +87,8 @@ pub fn lc_verbosity(level: u8) -> u32 {
     v
 }
 
-pub fn run(libs: &NativeLibs, device: &str, verbose: u8) -> Diagnosis {
+/// `full_firmware` adds the "Firmware details" section (config space, registers).
+pub fn run(libs: &NativeLibs, device: &str, verbose: u8, full_firmware: bool) -> Diagnosis {
     let mut warnings = 0u32;
 
     // ---- 1. libraries --------------------------------------------------
@@ -132,7 +134,13 @@ pub fn run(libs: &NativeLibs, device: &str, verbose: u8) -> Diagnosis {
             if let Some(t) = &e.user_text {
                 ui::kv("LeechCore says", t);
             }
-            return diagnose_open_failure(&lib, device, verbosity, usb_devices.as_deref());
+            return diagnose_open_failure(
+                &lib,
+                device,
+                verbosity,
+                usb_devices.as_deref(),
+                full_firmware,
+            );
         }
     };
     ui::ok(format!(
@@ -160,6 +168,7 @@ pub fn run(libs: &NativeLibs, device: &str, verbose: u8) -> Diagnosis {
     if let Some(c) = &card {
         print_card(c);
         warnings += check_card(c);
+        firmware::summary(&dev, c.version.0);
     }
 
     // ---- 4. PCIe link --------------------------------------------------
@@ -185,6 +194,9 @@ pub fn run(libs: &NativeLibs, device: &str, verbose: u8) -> Diagnosis {
     // ---- 5. raw DMA read ----------------------------------------------
     ui::header("Step 5/5 · Raw DMA read of target memory");
     let reads_ok = raw_read_check(&dev, &mut warnings);
+    if full_firmware && let Some(c) = &card {
+        firmware::details(&dev, c.version.0);
+    }
     // Closing the device makes LeechCore print its read statistics.
     ui::capture_native(|| drop(dev));
     if !reads_ok {
@@ -346,6 +358,7 @@ fn diagnose_open_failure(
     device: &str,
     verbosity: u32,
     usb: Option<&[usb::UsbDevice]>,
+    full_firmware: bool,
 ) -> Diagnosis {
     ui::fail("LeechCore could not open the device.");
     if !is_fpga(device) {
@@ -366,12 +379,17 @@ fn diagnose_open_failure(
         let r = ui::capture_native(|| lib.open(&probe, verbosity));
         if let Ok(dev) = r {
             let card = read_card_info(&dev);
-            ui::capture_native(|| drop(dev));
             ui::ok("The FPGA answers over USB — USB cable, driver and firmware are alive.");
             print_card(&card);
+            // The PHY state shows how far link training got: useful when it is down.
+            firmware::summary(&dev, card.version.0);
             ui::header("Step 4/5 · PCIe link to target");
             ui::fail("PCIe link is DOWN — the target computer has not enumerated the card.");
             pcie_down_hints();
+            if full_firmware {
+                firmware::details(&dev, card.version.0);
+            }
+            ui::capture_native(|| drop(dev));
             return Diagnosis {
                 verdict: Verdict::PcieLinkDown,
                 card: Some(card),

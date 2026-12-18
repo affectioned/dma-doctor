@@ -5,6 +5,7 @@
 mod bench;
 mod bundle;
 mod diagnose;
+mod firmware;
 mod leechcore;
 mod native;
 mod report;
@@ -90,6 +91,9 @@ enum Cmd {
     Stress,
     /// List FTDI FT60x USB devices and their status.
     Usb,
+    /// Hardware diagnosis plus firmware details: the card's PCIe config space,
+    /// capabilities, PHY link state and FPGA registers (read-only).
+    Firmware,
     /// Interactive menu (default when run from a terminal without a command).
     Menu,
 }
@@ -192,6 +196,7 @@ fn check_name(cmd: Cmd) -> &'static str {
         Cmd::Throughput => "Throughput test",
         Cmd::Stress => "Stress test",
         Cmd::Usb => "USB device list",
+        Cmd::Firmware => "Firmware details",
         Cmd::Menu => "Menu",
     }
 }
@@ -288,12 +293,12 @@ fn run_batch(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
     let Some(libs) = find_libs(cli) else { return 2 };
     let mut grades: Vec<(&str, Grade)> = Vec::new();
 
-    let wants_diag = matches!(cmd, Cmd::Diagnose | Cmd::Test | Cmd::All);
+    let wants_diag = matches!(cmd, Cmd::Diagnose | Cmd::Test | Cmd::All | Cmd::Firmware);
     if wants_diag {
-        let d = diagnose::run(&libs, &cli.device, cli.verbose);
+        let d = diagnose::run(&libs, &cli.device, cli.verbose, cmd == Cmd::Firmware);
         diagnose::summarize(&d);
         grades.push(("Hardware diagnosis", d.verdict.grade()));
-        if !d.verdict.can_continue() || cmd == Cmd::Diagnose {
+        if !d.verdict.can_continue() || matches!(cmd, Cmd::Diagnose | Cmd::Firmware) {
             return finish(&grades);
         }
     }
@@ -360,6 +365,7 @@ fn menu(mut cli: Cli) -> i32 {
             "Throughput test",
             stress_label.as_str(),
             "Show FT60x USB devices",
+            "Firmware details (PCIe config space, PHY, FPGA registers) — for firmware developers",
             "Export last report (Markdown + JSON, e.g. to paste into an LLM)",
             "Change device connection string",
             "Change logging level",
@@ -394,8 +400,11 @@ fn menu(mut cli: Cli) -> i32 {
             5 => {
                 run_check(&cli, Cmd::Usb, true);
             }
-            6 => export_last_report(),
-            7 => {
+            6 => {
+                run_check(&cli, Cmd::Firmware, true);
+            }
+            7 => export_last_report(),
+            8 => {
                 let opts = [
                     "fpga (default)",
                     "fpga://algo=0 (normal async)",
@@ -423,7 +432,7 @@ fn menu(mut cli: Cli) -> i32 {
                     ui::ok(format!("Device connection string set to {}", cli.device));
                 }
             }
-            8 => {
+            9 => {
                 let opts = [
                     "normal",
                     "-v (verbose)",
@@ -440,7 +449,7 @@ fn menu(mut cli: Cli) -> i32 {
                     ui::ok(format!("Logging level set to {}", opts[i]));
                 }
             }
-            9 => {
+            10 => {
                 cli.symbol_server = !cli.symbol_server;
                 if cli.symbol_server {
                     ui::ok("Symbol server enabled.");

@@ -26,6 +26,49 @@ pub const LC_OPT_FPGA_FPGA_ID: u64 = 0x0300_0081_0000_0000;
 pub const LC_OPT_FPGA_VERSION_MAJOR: u64 = 0x0300_0082_0000_0000;
 pub const LC_OPT_FPGA_VERSION_MINOR: u64 = 0x0300_0083_0000_0000;
 pub const LC_OPT_FPGA_ALGO_TINY: u64 = 0x0300_0084_0000_0000;
+pub const LC_OPT_FPGA_PROBE_MAXPAGES: u64 = 0x0300_0001_0000_0000;
+pub const LC_OPT_FPGA_MAX_SIZE_RX: u64 = 0x0300_0003_0000_0000;
+pub const LC_OPT_FPGA_MAX_SIZE_TX: u64 = 0x0300_0004_0000_0000;
+pub const LC_OPT_FPGA_DELAY_PROBE_READ: u64 = 0x0300_0005_0000_0000;
+pub const LC_OPT_FPGA_DELAY_PROBE_WRITE: u64 = 0x0300_0006_0000_0000;
+pub const LC_OPT_FPGA_DELAY_WRITE: u64 = 0x0300_0007_0000_0000;
+pub const LC_OPT_FPGA_DELAY_READ: u64 = 0x0300_0008_0000_0000;
+pub const LC_OPT_FPGA_RETRY_ON_ERROR: u64 = 0x0300_0009_0000_0000;
+
+/// Read-only LeechCore FPGA commands (leechcore.h). DMA Doctor never sends the
+/// write variants, so nothing on the card is changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadCmd {
+    /// The FPGA PCIe core's own configuration space (0x200 bytes meaningful).
+    PcieCfgSpace,
+    /// FPGA core registers; `writable = true` reads the read/write bank.
+    CoreRegs { writable: bool },
+    /// FPGA PCIe registers; `writable = true` reads the read/write bank.
+    PcieRegs { writable: bool },
+    /// Xilinx PCIe core Dynamic Reconfiguration Port registers.
+    Drp,
+    /// Shadow configuration space: values the firmware sets itself.
+    ShadowCfgSpace,
+}
+
+impl ReadCmd {
+    fn code(self) -> u64 {
+        const LC_CMD_FPGA_PCIECFGSPACE: u64 = 0x0000_0103_0000_0000;
+        const LC_CMD_FPGA_CFGREGPCIE: u64 = 0x0000_0104_0000_0000;
+        const LC_CMD_FPGA_CFGREGCFG: u64 = 0x0000_0105_0000_0000;
+        const LC_CMD_FPGA_CFGREGDRP: u64 = 0x0000_0106_0000_0000;
+        const LC_CMD_FPGA_CFGSPACE_SHADOW_RD: u64 = 0x0000_010c_0000_0000;
+        // Low dword: register address 0; bit 15 selects the read/write bank.
+        let bank = |w: bool| if w { 0x8000 } else { 0 };
+        match self {
+            ReadCmd::PcieCfgSpace => LC_CMD_FPGA_PCIECFGSPACE,
+            ReadCmd::CoreRegs { writable } => LC_CMD_FPGA_CFGREGCFG | bank(writable),
+            ReadCmd::PcieRegs { writable } => LC_CMD_FPGA_CFGREGPCIE | bank(writable),
+            ReadCmd::Drp => LC_CMD_FPGA_CFGREGDRP,
+            ReadCmd::ShadowCfgSpace => LC_CMD_FPGA_CFGSPACE_SHADOW_RD,
+        }
+    }
+}
 
 #[repr(C)]
 struct LcConfig {
@@ -58,6 +101,7 @@ type FnClose = unsafe extern "C" fn(usize);
 type FnMemFree = unsafe extern "C" fn(*mut c_void);
 type FnGetOption = unsafe extern "C" fn(usize, u64, *mut u64) -> i32;
 type FnRead = unsafe extern "C" fn(usize, u64, u32, *mut u8) -> i32;
+type FnCommand = unsafe extern "C" fn(usize, u64, u32, *const u8, *mut *mut u8, *mut u32) -> i32;
 
 /// A loaded LeechCore library.
 pub struct LcLib {
@@ -66,6 +110,7 @@ pub struct LcLib {
     mem_free: FnMemFree,
     get_option: FnGetOption,
     read: FnRead,
+    command: FnCommand,
     // Must outlive the function pointers above; dropped last.
     _lib: Library,
 }
@@ -96,6 +141,7 @@ impl LcLib {
                 mem_free: *lib.get::<FnMemFree>(b"LcMemFree\0")?,
                 get_option: *lib.get::<FnGetOption>(b"LcGetOption\0")?,
                 read: *lib.get::<FnRead>(b"LcRead\0")?,
+                command: *lib.get::<FnCommand>(b"LcCommand\0")?,
                 _lib: lib,
             })
         }
@@ -184,6 +230,25 @@ impl LcDevice<'_> {
         // SAFETY: valid handle and out pointer.
         let ok = unsafe { (self.lib.get_option)(self.h, id, &mut v) };
         (ok != 0).then_some(v)
+    }
+
+    /// Run a read-only LeechCore command and return its output bytes.
+    pub fn read_command(&self, cmd: ReadCmd) -> Option<Vec<u8>> {
+        let mut out: *mut u8 = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: no input buffer; LeechCore allocates the output, which is
+        // copied and then released with LcMemFree.
+        let ok = unsafe {
+            (self.lib.command)(self.h, cmd.code(), 0, std::ptr::null(), &mut out, &mut len)
+        };
+        if out.is_null() {
+            return None;
+        }
+        // SAFETY: LeechCore reports `len` valid bytes at `out`.
+        let data = unsafe { std::slice::from_raw_parts(out, len as usize) }.to_vec();
+        // SAFETY: `out` was allocated by LeechCore.
+        unsafe { (self.lib.mem_free)(out.cast()) };
+        (ok != 0 && !data.is_empty()).then_some(data)
     }
 
     /// Read physical memory; returns `true` on success.

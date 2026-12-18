@@ -79,6 +79,9 @@ pub fn capture_native<R>(f: impl FnOnce() -> R) -> R {
 /// Plain-language explanation for native LeechCore / MemProcFS lines that look
 /// alarming but are usually harmless.
 fn explain_native(l: &str) -> Option<String> {
+    if l.starts_with("DEVICE: FPGA:") && !l.contains("ERROR") {
+        return explain_device_line(l);
+    }
     if l.contains("FPGA read outcomes") {
         let field = |name: &str| -> u64 {
             l.split([' ', '[', ']', ','])
@@ -239,6 +242,63 @@ pub fn kv(key: &str, value: impl Display) {
 }
 
 /// Plain indented text that is also kept in the report.
+/// A titled hex dump (all-zero rows left out).
+pub fn dump(title: &str, bytes: &[u8]) {
+    let text = crate::firmware::hexdump(bytes);
+    report::push(Kind::Dump, &text, Some(title));
+    line(format!(
+        "       {}",
+        style(format!("{title} ({} bytes)", bytes.len())).cyan()
+    ));
+    for l in text.lines() {
+        line(format!("       {}", style(l).dim()));
+    }
+}
+
+/// Explain LeechCore's "DEVICE: FPGA: <board> PCIe genG xW [r,w,p] [vM.m,id] [mode,algo(,FWCUST)]".
+fn explain_device_line(l: &str) -> Option<String> {
+    let groups: Vec<&str> = l
+        .split('[')
+        .skip(1)
+        .filter_map(|g| g.split(']').next())
+        .collect();
+    let [delays, version, flags] = groups.as_slice() else {
+        return None;
+    };
+    let d: Vec<&str> = delays.split(',').collect();
+    let (ver, id) = version.split_once(',')?;
+    let id = u16::from_str_radix(id.trim(), 16).ok()?;
+    let mut parts = vec![format!(
+        "[{delays}]: LeechCore's read, write and probe delays in µs ({} / {} / {})",
+        d.first()?,
+        d.get(1)?,
+        d.get(2)?
+    )];
+    parts.push(format!(
+        "[{version}]: firmware {ver}, card enumerated by the target at {:02x}:{:02x}.{}",
+        id >> 8,
+        (id >> 3) & 0x1f,
+        id & 0x7
+    ));
+    let flag_text: Vec<String> = flags
+        .split(',')
+        .map(|f| match f.trim() {
+            "ASYNC" => "ASYNC = asynchronous read engine (fast)".to_string(),
+            "OLDASYNC" => "OLDASYNC = older asynchronous read engine".to_string(),
+            "SYNC" => "SYNC = synchronous reads (slower)".to_string(),
+            "NORM" => "NORM = normal read algorithm".to_string(),
+            "TINY" => "TINY = slow 128-byte read fallback".to_string(),
+            "FWCUST" => {
+                "FWCUST = firmware uses a custom PCIe vendor/device ID, not the stock 10ee:0666"
+                    .to_string()
+            }
+            other => other.to_string(),
+        })
+        .collect();
+    parts.push(format!("[{flags}]: {}", flag_text.join("; ")));
+    Some(parts.join(". ") + ".")
+}
+
 /// Background for the line above it: why a value that looks bad is expected.
 pub fn explain(text: &str) {
     report::push(Kind::Explain, text, None);
@@ -316,6 +376,23 @@ pub fn fmt_bytes(b: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::explain_native;
+
+    #[test]
+    fn device_line_fields_are_explained() {
+        let l =
+            "DEVICE: FPGA: Enigma X1 PCIe gen1 x1 [300,25,500] [v4.13,b500] [ASYNC,NORM,FWCUST]";
+        let e = explain_native(l).expect("explanation");
+        assert!(e.contains("(300 / 25 / 500)"), "{e}");
+        assert!(e.contains("firmware v4.13") && e.contains("b5:00.0"), "{e}");
+        assert!(
+            e.contains("ASYNC = ") && e.contains("NORM = ") && e.contains("FWCUST = "),
+            "{e}"
+        );
+        assert!(
+            explain_native("DEVICE: FPGA: ERROR: Unable to connect to FPGA device [0,v0.0,0000]")
+                .is_none()
+        );
+    }
 
     #[test]
     fn unsupported_requests_are_explained_as_normal() {

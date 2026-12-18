@@ -74,6 +74,7 @@ dma-doctor diagnose            # hardware diagnosis only
 dma-doctor test                # diagnose + latency + throughput
 dma-doctor all --stress-secs 120
 dma-doctor usb                 # list FT60x USB devices
+dma-doctor firmware --report fw.md   # firmware details for firmware developers
 dma-doctor -d "fpga://algo=1" -vv diagnose --log report.txt
 ```
 
@@ -100,6 +101,29 @@ Grades are heuristics for FT601 (USB 3) boards. You can tune them in `src/bench.
 
 Any failed reads lower the grade. More than 1 % failed reads is a FAIL. Throughput under ~45 MB/s
 usually means a USB 2.0 connection.
+
+### Firmware details
+
+For people developing or checking their own FPGA firmware. Every diagnosis shows a short
+summary: the PCIe vendor/device and subsystem IDs the firmware presents to the target,
+whether it is the stock Xilinx `10ee:0666` identity, and the PHY link state (gen, width,
+and whether card and target slot support gen2). LeechCore's own device line, such as
+`[300,25,500] [v4.13,b500] [ASYNC,NORM,FWCUST]`, is explained in plain language.
+
+`dma-doctor firmware` (or **Firmware details** in the menu) adds a full section:
+
+- the decoded configuration space: IDs, class, command/status, BARs, the capability and
+  extended capability lists (including the device serial number), and the link's maximum
+  and current speed and width;
+- the PHY's LTSSM state, lane reversal and received hot reset;
+- LeechCore's timing and transfer settings for the board;
+- the shadow configuration space (values the firmware answers with to emulate another
+  device);
+- hex dumps of the configuration space and of the FPGA core, PCIe and DRP register banks.
+
+It only uses LeechCore's read commands, so nothing on the card is changed. It also works
+when the PCIe link is down, which helps when link training is the problem. Requires
+firmware v4 or newer.
 
 ## Sharing a report
 

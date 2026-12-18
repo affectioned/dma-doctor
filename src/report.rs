@@ -28,6 +28,8 @@ pub enum Kind {
     Native,
     /// Why the line above is expected / harmless.
     Explain,
+    /// A titled hex dump (key = title).
+    Dump,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -249,6 +251,11 @@ pub fn to_markdown(r: &Report) -> String {
                 Kind::Note => format!("- {}", e.text),
                 Kind::Result => format!("- **{}: {}**", e.text, e.grade.unwrap_or("?")),
                 Kind::Native => format!("- native: `{}`", e.text),
+                Kind::Dump => format!(
+                    "\n**{}**\n\n```text\n{}```\n",
+                    e.key.as_deref().unwrap_or("dump"),
+                    e.text
+                ),
             };
             let _ = writeln!(s, "{line}");
         }
