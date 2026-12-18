@@ -7,6 +7,7 @@ mod bundle;
 mod diagnose;
 mod leechcore;
 mod native;
+mod report;
 mod ui;
 mod usb;
 
@@ -63,6 +64,11 @@ struct Cli {
     #[arg(long, global = true)]
     symbol_server: bool,
 
+    /// Save a shareable report of the run (e.g. to paste into an issue or an LLM).
+    /// `.json` gives JSON, anything else Markdown.
+    #[arg(long, global = true, value_name = "FILE")]
+    report: Option<PathBuf>,
+
     /// Disable coloured output.
     #[arg(long, global = true)]
     no_color: bool,
@@ -109,11 +115,13 @@ fn main() {
     });
     let code = match cmd {
         Cmd::Menu => menu(cli),
-        Cmd::Usb => {
-            usb_report();
-            0
+        other => {
+            let code = run_check(&cli, other, false);
+            if let Some(p) = &cli.report {
+                export_report_to(p, report::Format::from_path(p));
+            }
+            code
         }
-        other => run_batch(&cli, other, false),
     };
     if cmd == Cmd::Menu || (std::io::stdin().is_terminal() && no_command) {
         pause();
@@ -172,6 +180,78 @@ fn usb_report() {
                 }
             }
         }
+    }
+}
+
+fn check_name(cmd: Cmd) -> &'static str {
+    match cmd {
+        Cmd::Diagnose => "Hardware diagnosis",
+        Cmd::Test => "Diagnosis + latency + throughput",
+        Cmd::All => "Full check",
+        Cmd::Latency => "Latency test",
+        Cmd::Throughput => "Throughput test",
+        Cmd::Stress => "Stress test",
+        Cmd::Usb => "USB device list",
+        Cmd::Menu => "Menu",
+    }
+}
+
+/// Run one check with a fresh report recording.
+fn run_check(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
+    report::begin(
+        check_name(cmd),
+        report::Settings {
+            device: cli.device.clone(),
+            verbosity: cli.verbose,
+            symbol_server: cli.symbol_server,
+            latency_secs: cli.latency_secs,
+            throughput_secs: cli.throughput_secs,
+            stress_secs: if interactive { 0 } else { cli.stress_secs },
+        },
+    );
+    if cmd == Cmd::Usb {
+        usb_report();
+        return 0;
+    }
+    run_batch(cli, cmd, interactive)
+}
+
+fn export_report_to(path: &std::path::Path, format: report::Format) -> bool {
+    let Some(r) = report::current() else {
+        ui::warn("Nothing to export yet — run a check first.");
+        return false;
+    };
+    match report::write(&r, path, format) {
+        Ok(()) => {
+            let shown = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            let shown = shown
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .to_string();
+            ui::line(format!(
+                "{} Report saved: {shown}",
+                style("[ OK ]").black().on_green()
+            ));
+            true
+        }
+        Err(e) => {
+            ui::fail(format!("Could not write report {}: {e}", path.display()));
+            false
+        }
+    }
+}
+
+/// Menu export: Markdown (for reading / pasting into an LLM) and JSON side by side.
+fn export_last_report() {
+    if report::current().is_none() {
+        ui::warn("Nothing to export yet — run a check first.");
+        return;
+    }
+    let base = format!("dma-doctor-report-{}", report::stamp());
+    let md = PathBuf::from(format!("{base}.md"));
+    if export_report_to(&md, report::Format::Markdown) {
+        export_report_to(&PathBuf::from(format!("{base}.json")), report::Format::Json);
+        ui::hint("Paste the .md file into an LLM or a GitHub issue to get help with your card.");
     }
 }
 
@@ -246,6 +326,7 @@ fn run_batch(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
         };
         grades.push(("Stress test", bench::stress_test(&session, secs)));
     }
+    ui::capture_native(|| drop(session));
     finish(&grades)
 }
 
@@ -280,6 +361,7 @@ fn menu(mut cli: Cli) -> i32 {
             "Throughput test",
             "Stress test (until Q)",
             "Show FT60x USB devices",
+            "Export last report (Markdown + JSON, e.g. to paste into an LLM)",
             "Change device connection string",
             "Change logging level",
             "Toggle Microsoft symbol server (only needed for very new Windows builds)",
@@ -296,22 +378,25 @@ fn menu(mut cli: Cli) -> i32 {
         last = choice;
         match choice {
             0 => {
-                run_batch(&cli, Cmd::All, true);
+                run_check(&cli, Cmd::All, true);
             }
             1 => {
-                run_batch(&cli, Cmd::Diagnose, true);
+                run_check(&cli, Cmd::Diagnose, true);
             }
             2 => {
-                run_batch(&cli, Cmd::Latency, true);
+                run_check(&cli, Cmd::Latency, true);
             }
             3 => {
-                run_batch(&cli, Cmd::Throughput, true);
+                run_check(&cli, Cmd::Throughput, true);
             }
             4 => {
-                run_batch(&cli, Cmd::Stress, true);
+                run_check(&cli, Cmd::Stress, true);
             }
-            5 => usb_report(),
-            6 => {
+            5 => {
+                run_check(&cli, Cmd::Usb, true);
+            }
+            6 => export_last_report(),
+            7 => {
                 let opts = [
                     "fpga (default)",
                     "fpga://algo=0 (normal async)",
@@ -339,7 +424,7 @@ fn menu(mut cli: Cli) -> i32 {
                     ui::ok(format!("Device connection string set to {}", cli.device));
                 }
             }
-            7 => {
+            8 => {
                 let opts = [
                     "normal",
                     "-v (verbose)",
@@ -356,7 +441,7 @@ fn menu(mut cli: Cli) -> i32 {
                     ui::ok(format!("Logging level set to {}", opts[i]));
                 }
             }
-            8 => {
+            9 => {
                 cli.symbol_server = !cli.symbol_server;
                 if cli.symbol_server {
                     ui::ok("Symbol server enabled.");

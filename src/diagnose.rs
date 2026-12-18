@@ -123,12 +123,9 @@ pub fn run(libs: &NativeLibs, device: &str, verbose: u8) -> Diagnosis {
 
     // ---- 3. FPGA -------------------------------------------------------
     ui::header("Step 3/5 · Connect to FPGA");
-    ui::info(format!(
-        "Opening '{device}' (LeechCore's own messages follow)…"
-    ));
+    ui::info(format!("Opening '{device}'…"));
     let verbosity = lc_verbosity(verbose.max(1));
-    let opened = lib.open(device, verbosity);
-    ui::flush();
+    let opened = ui::capture_native(|| lib.open(device, verbosity));
     let dev = match opened {
         Ok(d) => d,
         Err(e) => {
@@ -188,6 +185,8 @@ pub fn run(libs: &NativeLibs, device: &str, verbose: u8) -> Diagnosis {
     // ---- 5. raw DMA read ----------------------------------------------
     ui::header("Step 5/5 · Raw DMA read of target memory");
     let reads_ok = raw_read_check(&dev, &mut warnings);
+    // Closing the device makes LeechCore print its read statistics.
+    ui::capture_native(|| drop(dev));
     if !reads_ok {
         return Diagnosis {
             verdict: Verdict::DmaReadsFail,
@@ -364,11 +363,10 @@ fn diagnose_open_failure(
         ui::info(format!(
             "Retrying as '{probe}' to test the FPGA without a PCIe link…"
         ));
-        let r = lib.open(&probe, verbosity);
-        ui::flush();
+        let r = ui::capture_native(|| lib.open(&probe, verbosity));
         if let Ok(dev) = r {
             let card = read_card_info(&dev);
-            drop(dev);
+            ui::capture_native(|| drop(dev));
             ui::ok("The FPGA answers over USB — USB cable, driver and firmware are alive.");
             print_card(&card);
             ui::header("Step 4/5 · PCIe link to target");
@@ -507,6 +505,6 @@ pub fn summarize(d: &Diagnosis) {
             format!("{} · firmware v{}.{}", c.board, c.version.0, c.version.1),
         );
     }
-    ui::line(format!("       {text}"));
+    ui::note(text);
     ui::result("Hardware diagnosis", d.verdict.grade());
 }

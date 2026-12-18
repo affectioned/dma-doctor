@@ -77,8 +77,7 @@ pub fn open_session<'a>(
     let args = vmm_args(device, verbose, symbol_server);
     ui::info(format!("Starting vmm with: {}", args.join(" ")));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    ui::flush();
-    let vmm = match Vmm::new(&libs.vmm.to_string_lossy(), &argv) {
+    let vmm = match ui::capture_native(|| Vmm::new(&libs.vmm.to_string_lossy(), &argv)) {
         Ok(v) => v,
         Err(e) => {
             ui::flush();
