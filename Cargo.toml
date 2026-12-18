@@ -1,0 +1,30 @@
+[package]
+name = "lone-dma-test"
+version = "4.0.0"
+edition = "2024"
+description = "PCILeech FPGA DMA card tester and troubleshooter (MemProcFS/LeechCore)"
+license = "MIT"
+repository = "https://github.com/affectioned/lone-dma-test"
+readme = "README.md"
+keywords = ["dma", "pcileech", "fpga", "memprocfs", "diagnostics"]
+categories = ["command-line-utilities", "hardware-support"]
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+console = "0.16.8"
+crossterm = "0.29.0"
+dialoguer = "0.12.1"
+libloading = "0.8"
+memprocfs = "5.19"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

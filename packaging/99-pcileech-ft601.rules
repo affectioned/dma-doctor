@@ -1,0 +1,6 @@
+# Allow non-root access to FTDI FT600/FT601 USB 3 bridges used by PCILeech FPGA boards.
+# Install:  sudo cp 99-pcileech-ft601.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload-rules && sudo udevadm trigger
+# then unplug and replug the card.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0403", ATTR{idProduct}=="601f", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0403", ATTR{idProduct}=="601e", MODE="0666"

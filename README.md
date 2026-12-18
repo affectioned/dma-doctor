@@ -1,0 +1,124 @@
+# Lone's DMA Test Tool (Rust edition)
+
+A cross-platform (Windows + Linux) tester and troubleshooter for
+**PCILeech-compatible FPGA DMA cards**, built on
+[MemProcFS / LeechCore](https://github.com/ufrisk/MemProcFS) 5.19.
+
+It answers two questions:
+
+1. **Is my card working — and if not, *where* does it break?** USB cable, driver,
+   FPGA firmware, PCIe link, or the target blocking DMA.
+2. **How good is it?** 4 KiB read latency, 16 MiB throughput, and an 8-thread stress test.
+
+> [!WARNING]
+> **Disclaimer — educational and research purposes only.**
+> This software is meant for learning about PCIe DMA, hardware debugging and
+> memory forensics. Only use it on computers and hardware you own or are
+> explicitly authorised to test. Using DMA hardware against systems you do not
+> own, or to violate software terms of service, may be illegal. The software is
+> provided "AS IS", without warranty of any kind; the authors are not liable for
+> any damage or misuse. See [LICENSE](LICENSE).
+
+This is a from-scratch Rust rewrite of *Lone's DMA Test Tool* (originally C#/.NET,
+MIT licensed, `github.com/lone-dma/Lone-DMA-Test`, no longer online).
+It keeps the same tests and adds staged hardware diagnostics.
+
+## Quick start
+
+1. Download the build for your OS from **Releases**:
+   - **Windows:** `lone-dma-test-windows-x64-standalone.exe`. One file, just run it.
+   - **Linux:** `lone-dma-test-linux-x64-standalone`, then `chmod +x` it and run it with `sudo` (or install the udev rule below).
+   - Prefer a folder with the DLLs next to the exe? Use the `.zip` / `.tar.gz` builds.
+2. Connect the card: PCIe side in the **target** PC (powered on), USB side to a
+   **USB 3** port of the PC running this tool.
+3. Run it. Without arguments you get an interactive menu. Pick **Full check**.
+
+The standalone build unpacks the MemProcFS libraries once to
+`%LOCALAPPDATA%\lone-dma-test\` (Windows) or `~/.cache/lone-dma-test/` (Linux).
+
+## What the diagnosis checks
+
+| Step | Checks | Typical fixes it points you to |
+|---|---|---|
+| 1. Native libraries | vmm / leechcore / FT601 driver library present and loadable | missing DLLs, VC++ runtime, wrong architecture, libusb on Linux |
+| 2. USB | FTDI FT600/FT601 bridge visible to the OS, driver bound, Device Manager problem codes, **USB 2 vs 3 link speed** (Linux), device permissions (Linux) | cable, port, hub, driver install, udev rule |
+| 3. FPGA | LeechCore can talk to the FPGA; board profile and firmware version | power, data port, corrupt or wrong firmware, device held by another program |
+| 4. PCIe link | target has enumerated the card (bus:dev.fn) | seating, risers/M.2 adapters, BIOS ASPM/Gen settings, cold boot |
+| 5. Raw DMA | reads real data from low physical memory | IOMMU / VT-d / Kernel DMA Protection, unstable link |
+
+When opening the card fails, the tool retries with LeechCore's `pcienotconnected=1`
+option. If the FPGA answers then, USB and firmware are fine and the fault is on the
+**PCIe side**. If it still doesn't answer, the fault is **USB, power or firmware**.
+
+Steps 1–5 don't need the target OS to be analysed, so `diagnose` works with any target.
+The latency/throughput/stress tests use MemProcFS's physical memory map and need a
+Windows target.
+
+## Command line
+
+```
+lone-dma-test                     # interactive menu
+lone-dma-test diagnose            # hardware diagnosis only
+lone-dma-test test                # diagnose + latency + throughput
+lone-dma-test all --stress-secs 120
+lone-dma-test usb                 # list FT60x USB devices
+lone-dma-test -d "fpga://algo=1" -vv diagnose --log report.txt
+```
+
+| Option | Meaning |
+|---|---|
+| `-d, --device` | LeechCore connection string (default `fpga`). See the [LeechCore wiki](https://github.com/ufrisk/LeechCore/wiki). |
+| `-v / -vv / -vvv` | More LeechCore/MemProcFS output (`-vvv` traces every TLP). |
+| `--log FILE` | Write a plain-text report. **Attach it when asking for help.** |
+| `--lib-dir DIR` | Use MemProcFS libraries from `DIR` (or set `LONE_DMA_LIB_DIR`). |
+| `--latency-secs`, `--throughput-secs`, `--stress-secs` | Test durations. |
+
+Exit codes: `0` passed, `1` a test failed, `2` could not run (e.g. libraries missing).
+
+### Grades
+
+Grades are heuristics for FT601 (USB 3) boards. You can tune them in `src/bench.rs` (`mod limits`).
+
+| Test | PERFECT | EXCELLENT | GOOD | ACCEPTABLE |
+|---|---|---|---|---|
+| Latency (avg 4 KiB read) | ≤ 120 µs | ≤ 180 µs | ≤ 250 µs | ≤ 400 µs |
+| Throughput (16 MiB reads) | ≥ 180 MB/s | ≥ 140 MB/s | ≥ 100 MB/s | ≥ 50 MB/s |
+
+Any failed reads lower the grade. More than 1 % failed reads is a FAIL. Throughput under ~45 MB/s
+usually means a USB 2.0 connection.
+
+## Linux notes
+
+- Install libusb: `sudo apt install libusb-1.0-0` (Debian/Ubuntu).
+- Either run as root, or install the udev rule and replug the card:
+  ```sh
+  sudo cp packaging/99-pcileech-ft601.rules /etc/udev/rules.d/
+  sudo udevadm control --reload-rules && sudo udevadm trigger
+  ```
+
+## Building from source
+
+Requires Rust (stable, 2024 edition).
+
+```sh
+cargo build --release
+# libraries next to the exe (or in ./memprocfs):
+scripts/fetch-memprocfs.sh target/release          # Linux
+pwsh scripts/fetch-memprocfs.ps1 -Dest target/release   # Windows
+```
+
+Single-file build with the libraries embedded:
+
+```sh
+scripts/fetch-memprocfs.sh memprocfs
+LONE_DMA_BUNDLE_DIR=$PWD/memprocfs cargo build --release
+```
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds both
+variants for Windows and Linux and publishes a GitHub Release.
+
+## License
+
+MIT for this project's code. See [LICENSE](LICENSE). Release packages also contain
+third-party binaries under their own licenses: MemProcFS/LeechCore (AGPL-3.0,
+© Ulf Frisk) and the FTDI D3XX library (FTDI license).

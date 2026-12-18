@@ -1,0 +1,355 @@
+//! Lone DMA Test — PCILeech FPGA card diagnostics and benchmarks.
+//!
+//! For educational and research purposes only. See README.md.
+
+mod bench;
+mod bundle;
+mod diagnose;
+mod leechcore;
+mod native;
+mod ui;
+mod usb;
+
+use clap::{Parser, Subcommand};
+use console::style;
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use ui::Grade;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "lone-dma-test",
+    version,
+    about = "PCILeech FPGA DMA card tester and troubleshooter"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Cmd>,
+
+    /// LeechCore device connection string (e.g. "fpga", "fpga://algo=0").
+    #[arg(short, long, default_value = "fpga", global = true)]
+    device: String,
+
+    /// Verbosity of LeechCore/MemProcFS output (-v, -vv, -vvv).
+    #[arg(short, long, action = clap::ArgAction::Count, global = true)]
+    verbose: u8,
+
+    /// Folder containing vmm / leechcore (default: next to the executable).
+    #[arg(long, global = true, value_name = "DIR")]
+    lib_dir: Option<PathBuf>,
+
+    /// Also write a plain-text report to this file (attach it when asking for help).
+    #[arg(long, global = true, value_name = "FILE")]
+    log: Option<PathBuf>,
+
+    /// Latency test duration in seconds.
+    #[arg(long, default_value_t = 10, global = true)]
+    latency_secs: u64,
+
+    /// Throughput test duration in seconds.
+    #[arg(long, default_value_t = 10, global = true)]
+    throughput_secs: u64,
+
+    /// Stress test duration in seconds (0 = until 'Q' is pressed; interactive only).
+    #[arg(long, default_value_t = 60, global = true)]
+    stress_secs: u64,
+
+    /// Disable coloured output.
+    #[arg(long, global = true)]
+    no_color: bool,
+}
+
+#[derive(Subcommand, Debug, Clone, Copy, PartialEq, Eq)]
+enum Cmd {
+    /// Hardware diagnosis only (USB, FPGA, PCIe link, raw DMA). No target OS analysis.
+    Diagnose,
+    /// Diagnosis, then latency and throughput tests.
+    Test,
+    /// Everything: diagnosis, latency, throughput and stress test.
+    All,
+    /// 4 KiB random read latency test.
+    Latency,
+    /// 16 MiB read throughput test.
+    Throughput,
+    /// 8-thread 16 MiB read stress test.
+    Stress,
+    /// List FTDI FT60x USB devices and their status.
+    Usb,
+    /// Interactive menu (default when run from a terminal without a command).
+    Menu,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if cli.no_color {
+        console::set_colors_enabled(false);
+    }
+    if let Some(p) = &cli.log
+        && let Err(e) = ui::set_log_file(p)
+    {
+        eprintln!("cannot create log file {}: {e}", p.display());
+        std::process::exit(2);
+    }
+    banner();
+
+    let no_command = cli.command.is_none();
+    let cmd = cli.command.unwrap_or(if std::io::stdin().is_terminal() {
+        Cmd::Menu
+    } else {
+        Cmd::All
+    });
+    let code = match cmd {
+        Cmd::Menu => menu(cli),
+        Cmd::Usb => {
+            usb_report();
+            0
+        }
+        other => run_batch(&cli, other, false),
+    };
+    if cmd == Cmd::Menu || (std::io::stdin().is_terminal() && no_command) {
+        pause();
+    }
+    std::process::exit(code);
+}
+
+fn banner() {
+    ui::line(format!(
+        "{}",
+        style(format!("Lone's DMA Test Tool v{VERSION}"))
+            .cyan()
+            .bold()
+    ));
+    ui::line(format!("{}", ui::dim(REPO_URL)));
+    ui::blank();
+    ui::line(format!(
+        "{}",
+        style(
+            "DISCLAIMER: For educational and research purposes only. Only use on hardware you own"
+        )
+        .yellow()
+    ));
+    ui::line(format!(
+        "{}",
+        style("or are explicitly authorised to test. Provided \"AS IS\" without warranty (MIT License).").yellow()
+    ));
+}
+
+fn pause() {
+    if !std::io::stdin().is_terminal() {
+        return;
+    }
+    ui::blank();
+    println!("{}", ui::dim("Press Enter to exit…"));
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+fn usb_report() {
+    ui::header("FTDI FT60x USB devices");
+    match usb::scan() {
+        Err(e) => ui::warn(e),
+        Ok(l) if l.is_empty() => ui::warn("None found."),
+        Ok(l) => {
+            for d in l {
+                ui::ok(format!("{} — {}", usb::chip_name(d.pid), d.description));
+                if let Some(v) = d.driver {
+                    ui::kv("driver", v);
+                }
+                if let Some(v) = d.speed_mbps {
+                    ui::kv("speed", format!("{v} Mbit/s"));
+                }
+                if let Some(v) = d.accessible {
+                    ui::kv("accessible", v);
+                }
+                if let Some(v) = d.problem {
+                    ui::warn(v);
+                }
+            }
+        }
+    }
+}
+
+fn find_libs(cli: &Cli) -> Option<native::NativeLibs> {
+    if cli.lib_dir.is_none() {
+        // Single-file release builds carry the libraries inside the exe.
+        match bundle::extract() {
+            Ok(Some(dir)) => {
+                return native::locate(Some(&dir)).ok();
+            }
+            Ok(None) => {}
+            Err(e) => {
+                ui::fail(format!(
+                    "Could not unpack the bundled MemProcFS libraries: {e:#}"
+                ));
+                ui::hint(
+                    "Check free disk space / permissions, or use --lib-dir with a MemProcFS folder.",
+                );
+            }
+        }
+    }
+    match native::locate(cli.lib_dir.as_deref()) {
+        Ok(l) => Some(l),
+        Err(searched) => {
+            native::explain_missing(&searched);
+            None
+        }
+    }
+}
+
+/// Run a sequence of steps; returns the process exit code
+/// (0 = all passed, 1 = a test failed, 2 = could not run).
+fn run_batch(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
+    let Some(libs) = find_libs(cli) else { return 2 };
+    let mut grades: Vec<(&str, Grade)> = Vec::new();
+
+    let wants_diag = matches!(cmd, Cmd::Diagnose | Cmd::Test | Cmd::All);
+    if wants_diag {
+        let d = diagnose::run(&libs, &cli.device, cli.verbose);
+        diagnose::summarize(&d);
+        grades.push(("Hardware diagnosis", d.verdict.grade()));
+        if !d.verdict.can_continue() || cmd == Cmd::Diagnose {
+            return finish(&grades);
+        }
+    }
+
+    let Some(session) = bench::open_session(&libs, &cli.device, cli.verbose) else {
+        if !wants_diag {
+            ui::hint("Run the 'diagnose' command to check the card at the hardware level.");
+        }
+        grades.push(("MemProcFS initialization", Grade::Fail));
+        return finish(&grades);
+    };
+    if matches!(cmd, Cmd::Test | Cmd::All | Cmd::Latency) {
+        grades.push((
+            "Latency test",
+            bench::latency_test(&session, cli.latency_secs),
+        ));
+    }
+    if matches!(cmd, Cmd::Test | Cmd::All | Cmd::Throughput) {
+        grades.push((
+            "Throughput test",
+            bench::throughput_test(&session, cli.throughput_secs),
+        ));
+    }
+    if matches!(cmd, Cmd::All | Cmd::Stress) {
+        let secs = if interactive {
+            0
+        } else {
+            cli.stress_secs.max(1)
+        };
+        grades.push(("Stress test", bench::stress_test(&session, secs)));
+    }
+    finish(&grades)
+}
+
+fn finish(grades: &[(&str, Grade)]) -> i32 {
+    ui::header("Summary");
+    for (n, g) in grades {
+        ui::result(n, *g);
+    }
+    let worst = grades.iter().map(|g| g.1).max().unwrap_or(Grade::Fail);
+    ui::blank();
+    ui::result("Overall result", worst);
+    if worst.is_pass() { 0 } else { 1 }
+}
+
+fn menu(mut cli: Cli) -> i32 {
+    use dialoguer::{Input, Select, theme::ColorfulTheme};
+    let theme = ColorfulTheme::default();
+    let mut last = 0;
+    loop {
+        ui::blank();
+        ui::line(format!(
+            "{} device: {}   verbosity: {}",
+            ui::dim("settings ·"),
+            style(&cli.device).green(),
+            style(["normal", "-v", "-vv", "-vvv"][cli.verbose.min(3) as usize]).green()
+        ));
+        let items = [
+            "Full check: diagnose + latency + throughput + stress (recommended)",
+            "Diagnose card (USB / FPGA / PCIe / DMA) — works without a Windows target",
+            "Latency test",
+            "Throughput test",
+            "Stress test (until Q)",
+            "Show FT60x USB devices",
+            "Change device connection string",
+            "Change logging level",
+            "Exit",
+        ];
+        let Ok(choice) = Select::with_theme(&theme)
+            .with_prompt("Make a selection")
+            .items(items)
+            .default(last)
+            .interact()
+        else {
+            return 0;
+        };
+        last = choice;
+        match choice {
+            0 => {
+                run_batch(&cli, Cmd::All, true);
+            }
+            1 => {
+                run_batch(&cli, Cmd::Diagnose, true);
+            }
+            2 => {
+                run_batch(&cli, Cmd::Latency, true);
+            }
+            3 => {
+                run_batch(&cli, Cmd::Throughput, true);
+            }
+            4 => {
+                run_batch(&cli, Cmd::Stress, true);
+            }
+            5 => usb_report(),
+            6 => {
+                let opts = [
+                    "fpga (default)",
+                    "fpga://algo=0 (normal async)",
+                    "fpga://algo=1 (tiny TLPs — slow, for problematic firmware)",
+                    "fpga://algo=2 (synchronous)",
+                    "custom…",
+                ];
+                if let Ok(i) = Select::with_theme(&theme)
+                    .with_prompt("Device connection string")
+                    .items(opts)
+                    .default(0)
+                    .interact()
+                {
+                    cli.device = match i {
+                        0 => "fpga".into(),
+                        1 => "fpga://algo=0".into(),
+                        2 => "fpga://algo=1".into(),
+                        3 => "fpga://algo=2".into(),
+                        _ => Input::<String>::with_theme(&theme)
+                            .with_prompt("Enter custom connection string")
+                            .with_initial_text(cli.device.clone())
+                            .interact_text()
+                            .unwrap_or(cli.device.clone()),
+                    };
+                    ui::ok(format!("Device connection string set to {}", cli.device));
+                }
+            }
+            7 => {
+                let opts = [
+                    "normal",
+                    "-v (verbose)",
+                    "-vv (extra verbose)",
+                    "-vvv (TLP trace — very noisy)",
+                ];
+                if let Ok(i) = Select::with_theme(&theme)
+                    .with_prompt("Logging level")
+                    .items(opts)
+                    .default(cli.verbose.min(3) as usize)
+                    .interact()
+                {
+                    cli.verbose = i as u8;
+                    ui::ok(format!("Logging level set to {}", opts[i]));
+                }
+            }
+            _ => return 0,
+        }
+    }
+}

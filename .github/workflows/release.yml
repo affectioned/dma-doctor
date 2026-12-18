@@ -1,0 +1,103 @@
+name: Release
+
+# Push a tag like v4.0.0 to build and publish a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+            exe: lone-dma-test.exe
+          - os: ubuntu-22.04 # older glibc = runs on more distros
+            name: linux-x64
+            exe: lone-dma-test
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Fetch MemProcFS libraries
+        shell: bash
+        run: |
+          PKG="dist/lone-dma-test-${{ matrix.name }}"
+          mkdir -p "$PKG"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            pwsh -File scripts/fetch-memprocfs.ps1 -Dest "$PKG"
+          else
+            bash scripts/fetch-memprocfs.sh "$PKG"
+            cp packaging/99-pcileech-ft601.rules "$PKG/"
+          fi
+          cp README.md LICENSE "$PKG/"
+
+      # 1) Standalone: one executable with the libraries embedded.
+      - name: Build standalone executable
+        shell: bash
+        run: |
+          LONE_DMA_BUNDLE_DIR="$PWD/dist/lone-dma-test-${{ matrix.name }}" cargo build --release
+          cp "target/release/${{ matrix.exe }}" "dist/standalone-${{ matrix.exe }}"
+
+      # 2) Portable archive: small executable with the libraries next to it.
+      - name: Build portable archive
+        shell: bash
+        run: |
+          touch build.rs   # force build.rs to re-run without the bundle
+          cargo build --release
+          PKG="lone-dma-test-${{ matrix.name }}"
+          cp "target/release/${{ matrix.exe }}" "dist/$PKG/"
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$PKG.zip" "$PKG" > /dev/null
+            mv "standalone-${{ matrix.exe }}" "lone-dma-test-${{ matrix.name }}-standalone.exe"
+          else
+            tar -czf "$PKG.tar.gz" "$PKG"
+            mv "standalone-${{ matrix.exe }}" "lone-dma-test-${{ matrix.name }}-standalone"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*-standalone*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true
+          body: |
+            **For educational and research purposes only.** Use only on hardware you own or are authorised to test.
+
+            | Download | What it is |
+            |---|---|
+            | `lone-dma-test-windows-x64-standalone.exe` | Single file — just run it. Unpacks MemProcFS to `%LOCALAPPDATA%\lone-dma-test` on first start. |
+            | `lone-dma-test-windows-x64.zip` | Portable folder: exe + MemProcFS DLLs side by side. |
+            | `lone-dma-test-linux-x64-standalone` | Single file for Linux (`chmod +x`, needs `libusb-1.0`). |
+            | `lone-dma-test-linux-x64.tar.gz` | Portable folder for Linux, includes the udev rule. |
+
+            Bundles MemProcFS/LeechCore (AGPL-3.0, © Ulf Frisk, source: https://github.com/ufrisk/MemProcFS) and the FTDI D3XX library; license texts are in the archives under `third-party/`.

@@ -1,0 +1,14 @@
+/target
+/dist
+*.log
+report*.txt
+
+# Native libraries fetched by scripts/fetch-memprocfs.* (never commit them)
+/memprocfs/
+*.dll
+*.so
+*.dylib
+info.db
+
+# Old installed copy of the original .NET release (kept locally for reference only)
+/github.lonedma.dmatest/
