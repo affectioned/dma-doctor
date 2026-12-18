@@ -1,50 +1,71 @@
-# Code signing (Windows)
+# Code signing (Windows) with SignPath
 
 Unsigned executables have no reputation, so antivirus machine-learning models
 judge them on behaviour alone. The single-file build (an exe that unpacks DLLs
-and loads them) gets misclassified that way. An Authenticode signature with a
-timestamp ties every release to a verified publisher. Reputation then builds up
-across releases instead of starting from zero for each new file hash.
+and loads them) gets misclassified that way. An Authenticode signature ties every
+release to a verified publisher, so reputation builds up across releases instead
+of starting from zero for each new file hash.
 
-The release workflow (`.github/workflows/release.yml`) signs both Windows
-executables with **Azure Trusted Signing** whenever it is enabled. It never
-blocks a release if signing is not configured.
+Releases are signed through [SignPath](https://about.signpath.io). Open-source
+projects can apply for a free certificate from the
+[SignPath Foundation](https://signpath.org). The release workflow
+(`.github/workflows/release.yml`) does this:
+
+1. builds both Windows executables on a GitHub-hosted runner,
+2. uploads them as a GitHub Actions artifact,
+3. submits a signing request to SignPath, which verifies that the artifact came
+   from this repository's workflow and waits for a human approval,
+4. checks that the signatures are valid, and packages the signed executables.
+
+Signing is skipped (releases stay unsigned) until `SIGNPATH_ENABLED` is set.
 
 ## One-time setup
 
-1. Create an Azure *Trusted Signing* account and a **Public Trust** certificate
-   profile. This requires identity validation of the person or organisation
-   (Azure portal → Trusted Signing).
-2. Create an app registration (service principal) and give it the
-   **Trusted Signing Certificate Profile Signer** role on the signing account.
-3. In the GitHub repo → *Settings → Secrets and variables → Actions*:
+1. **Apply** at <https://signpath.org/apply> for a free open-source subscription.
+   Before you do, read the [terms](https://signpath.org/terms) carefully. In particular:
+   - every team member needs MFA on GitHub and on SignPath;
+   - the README must have a **Code signing policy** section (it does: see
+     [README › Code signing policy](../README.md#code-signing-policy));
+   - signed packages must not contain proprietary code. The release archives also
+     ship the FTDI D3XX driver DLL, which is proprietary. Expect SignPath to ask about it.
+   - SignPath excludes "hacking tools" and decides on eligibility case by case.
+2. In SignPath, once approved:
+   - connect the GitHub repository as a **trusted build system** (GitHub.com);
+   - create the project (e.g. slug `dma-doctor`);
+   - add an **artifact configuration** with the contents of
+     [`.signpath/artifact-configuration.xml`](../.signpath/artifact-configuration.xml);
+   - use the signing policy SignPath sets up (e.g. `release-signing`), with
+     manual approval;
+   - create an API token for a CI user that is allowed to submit signing requests.
+   - once SignPath Foundation issues the certificate, add their required line to
+     the README's Code signing policy section: "Free code signing provided by
+     [SignPath.io](https://about.signpath.io), certificate by
+     [SignPath Foundation](https://signpath.org)". Don't add it before then, since
+     it would not be true yet.
+3. In GitHub → *Settings → Secrets and variables → Actions*:
 
    | Kind | Name | Value |
    |---|---|---|
-   | Secret | `AZURE_TENANT_ID` | Directory (tenant) ID |
-   | Secret | `AZURE_CLIENT_ID` | App registration client ID |
-   | Secret | `AZURE_CLIENT_SECRET` | App registration client secret |
-   | Variable | `AZURE_SIGNING_ENDPOINT` | e.g. `https://weu.codesigning.azure.net/` |
-   | Variable | `AZURE_SIGNING_ACCOUNT` | Trusted Signing account name |
-   | Variable | `AZURE_SIGNING_PROFILE` | Certificate profile name |
-   | Variable | `SIGNING_ENABLED` | `true` |
+   | Secret | `SIGNPATH_API_TOKEN` | API token of the SignPath CI user |
+   | Variable | `SIGNPATH_ORGANIZATION_ID` | SignPath organization ID (a GUID) |
+   | Variable | `SIGNPATH_PROJECT_SLUG` | e.g. `dma-doctor` |
+   | Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | e.g. `release-signing` |
+   | Variable | `SIGNPATH_ARTIFACT_CONFIGURATION` | slug of the artifact configuration |
+   | Variable | `SIGNPATH_ENABLED` | `true` |
 
-4. Push a new `v*` tag. The *Sign Windows executables* step now runs. Check a
-   downloaded exe with *Properties → Digital Signatures*, or run
-   `Get-AuthenticodeSignature .\dma-doctor.exe`.
-
-Alternatives: [SignPath Foundation](https://signpath.org/) offers free signing
-to qualifying open-source projects, and a regular OV code-signing certificate
-works with `signtool` in the same place in the workflow.
+4. Release as usual: bump `version` in `Cargo.toml`, then push a tag `vX.Y.Z`
+   (the workflow refuses a tag that doesn't match `Cargo.toml`). Approve the
+   signing request in SignPath within an hour. Check a downloaded exe with
+   *Properties → Digital Signatures* or `Get-AuthenticodeSignature .\dma-doctor.exe`.
 
 ## Reporting a false positive
 
-Report each new release to Microsoft at
-<https://www.microsoft.com/wdsi/filesubmission>:
+Until releases are signed, and for each new release while reputation builds up,
+report detections to Microsoft at <https://www.microsoft.com/wdsi/filesubmission>:
 
 - Submit as **Software developer**, choose *Microsoft Defender Antivirus*, and
   select **Incorrectly detected as malware**.
 - Upload the flagged exe (zipped), include the detection name, and link the
-  release page and source repository.
+  release page and the source repository.
 - Microsoft usually answers within a few days. After that, run
   `"%ProgramFiles%\Windows Defender\MpCmdRun.exe" -SignatureUpdate` and re-scan.

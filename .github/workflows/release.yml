@@ -58,25 +58,61 @@ jobs:
           cargo build --release
           cp "target/release/${{ matrix.exe }}" "dist/dma-doctor-${{ matrix.name }}/"
 
-      # 3) Authenticode-sign both Windows executables with Azure Trusted Signing.
-      #    Skipped until the AZURE_* secrets / vars below are configured; unsigned
-      #    builds are often flagged by antivirus machine-learning heuristics.
-      - name: Sign Windows executables
-        if: runner.os == 'Windows' && vars.SIGNING_ENABLED == 'true'
-        uses: azure/trusted-signing-action@v2
+      # 3) Authenticode-sign both Windows executables through SignPath.
+      #    Skipped until the repository variable SIGNPATH_ENABLED is 'true' and the
+      #    SignPath secret/variables are configured (see docs/SIGNING.md). Each
+      #    signing request must be approved in SignPath before the job continues.
+      - name: Stage executables for signing
+        id: stage
+        if: runner.os == 'Windows' && vars.SIGNPATH_ENABLED == 'true'
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p dist/sign
+          cp "dist/dma-doctor-${{ matrix.name }}/dma-doctor.exe" dist/sign/
+          cp "dist/standalone-dma-doctor.exe" "dist/sign/dma-doctor-${{ matrix.name }}-standalone.exe"
+
+      - name: Upload unsigned executables
+        id: unsigned
+        if: steps.stage.outcome == 'success'
+        uses: actions/upload-artifact@v4
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
-          files-folder: dist
-          files-folder-filter: exe
-          files-folder-recurse: true
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
+          name: unsigned-${{ matrix.name }}
+          path: dist/sign/
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: steps.stage.outcome == 'success'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.stage.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed
+
+      - name: Use signed executables
+        if: steps.stage.outcome == 'success'
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem dist/signed -Filter *.exe) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($f.Name): signature status $($sig.Status)" }
+            Write-Host "$($f.Name): signed by $($sig.SignerCertificate.Subject)"
+          }
+          Copy-Item dist/signed/dma-doctor.exe "dist/dma-doctor-${{ matrix.name }}/dma-doctor.exe" -Force
+          Copy-Item "dist/signed/dma-doctor-${{ matrix.name }}-standalone.exe" dist/standalone-dma-doctor.exe -Force
 
       - name: Package
         shell: bash

@@ -127,11 +127,33 @@ and is not flagged.
 
 - Every release is built by GitHub Actions from the tagged commit, and its
   `SHA256SUMS.txt` lets you check that your download matches.
-- Release builds are Authenticode-signed once signing is configured (see
-  [docs/SIGNING.md](docs/SIGNING.md)). Signed builds are far less likely to be flagged.
+- Windows release builds are being set up for Authenticode signing through SignPath
+  (see [Code signing policy](#code-signing-policy)). Signed builds are far less likely
+  to be flagged.
 - False positives are reported to Microsoft at
   <https://www.microsoft.com/wdsi/filesubmission> ("Software developer", "Incorrectly detected").
 - Don't turn off your antivirus. If you'd rather not add an exclusion, use the `.zip` build.
+
+## Code signing policy
+
+Windows executables are signed through [SignPath](https://about.signpath.io) once
+signing is enabled for this project (see [docs/SIGNING.md](docs/SIGNING.md)). Until
+then, releases are unsigned.
+
+- Only executables built by this repository's
+  [release workflow](.github/workflows/release.yml) on GitHub-hosted runners, from a
+  tagged commit, are submitted for signing.
+- Every signing request is approved by hand.
+- Roles:
+  - Committers and reviewers: [repository owner](https://github.com/affectioned)
+  - Approvers: [repository owner](https://github.com/affectioned)
+- Changes from anyone else (pull requests) are reviewed by a committer before merging.
+
+**Privacy:** this program will not transfer any information to other networked
+systems unless specifically requested by the user. The only network access happens
+with `--symbol-server`, which lets MemProcFS download debug symbols from Microsoft's
+symbol server (covered by
+[Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement)).
 
 ## Linux notes
 

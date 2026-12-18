@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for DMA Doctor releases.
+  Paste this into the SignPath project (Artifact configurations > New) and use
+  its slug as the SIGNPATH_ARTIFACT_CONFIGURATION variable in GitHub.
+
+  The GitHub artifact submitted by .github/workflows/release.yml is a zip with
+  two executables at its root. Both are Authenticode-signed. The metadata
+  restrictions make SignPath refuse anything that is not this project's build
+  of the requested version.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="dma-doctor.exe"
+             product-name="DMA Doctor"
+             product-version="${version}"
+             original-filename="dma-doctor.exe">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="dma-doctor-windows-x64-standalone.exe"
+             product-name="DMA Doctor"
+             product-version="${version}"
+             original-filename="dma-doctor.exe">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
