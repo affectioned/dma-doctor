@@ -1,6 +1,6 @@
 [package]
 name = "dma-doctor"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2024"
 description = "PCILeech FPGA DMA card tester and troubleshooter (MemProcFS/LeechCore)"
 license = "MIT"
