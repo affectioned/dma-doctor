@@ -168,7 +168,7 @@ pub fn run(libs: &NativeLibs, device: &str, verbose: u8, full_firmware: bool) ->
     if let Some(c) = &card {
         print_card(c);
         warnings += check_card(c);
-        firmware::summary(&dev, c.version.0);
+        firmware::summary(&dev, c.version.0, full_firmware);
     }
 
     // ---- 4. PCIe link --------------------------------------------------
@@ -382,7 +382,7 @@ fn diagnose_open_failure(
             ui::ok("The FPGA answers over USB — USB cable, driver and firmware are alive.");
             print_card(&card);
             // The PHY state shows how far link training got: useful when it is down.
-            firmware::summary(&dev, card.version.0);
+            firmware::summary(&dev, card.version.0, full_firmware);
             ui::header("Step 4/5 · PCIe link to target");
             ui::fail("PCIe link is DOWN — the target computer has not enumerated the card.");
             pcie_down_hints();

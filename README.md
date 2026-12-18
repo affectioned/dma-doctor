@@ -72,7 +72,7 @@ Windows target.
 dma-doctor                     # interactive menu
 dma-doctor diagnose            # hardware diagnosis only
 dma-doctor test                # diagnose + latency + throughput
-dma-doctor all --stress-secs 120
+dma-doctor all --stress-secs 120   # full check, includes firmware details
 dma-doctor usb                 # list FT60x USB devices
 dma-doctor firmware --report fw.md   # firmware details for firmware developers
 dma-doctor -d "fpga://algo=1" -vv diagnose --log report.txt
@@ -110,7 +110,8 @@ whether it is the stock Xilinx `10ee:0666` identity, and the PHY link state (gen
 and whether card and target slot support gen2). LeechCore's own device line, such as
 `[300,25,500] [v4.13,b500] [ASYNC,NORM,FWCUST]`, is explained in plain language.
 
-`dma-doctor firmware` (or **Firmware details** in the menu) adds a full section:
+The **Full check** (`dma-doctor all`), `dma-doctor firmware` and **Firmware details** in the
+menu add a full section:
 
 - the decoded configuration space: IDs, class, command/status, BARs, the capability and
   extended capability lists (including the device serial number), and the link's maximum

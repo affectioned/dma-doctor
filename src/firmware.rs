@@ -222,7 +222,8 @@ fn id_line(h: &CfgHeader) -> String {
 }
 
 /// Short summary shown in every diagnosis (firmware v4+ only).
-pub fn summary(dev: &LcDevice, fw_major: u64) {
+/// `full` = the "Firmware details" section follows, so skip the pointer to it.
+pub fn summary(dev: &LcDevice, fw_major: u64, full: bool) {
     if fw_major < 4 {
         return;
     }
@@ -271,7 +272,9 @@ pub fn summary(dev: &LcDevice, fw_major: u64) {
             );
         }
     }
-    ui::hint("Run the 'firmware' command (or the menu option) for config space and registers.");
+    if !full {
+        ui::hint("Run the 'firmware' command (or the menu option) for config space and registers.");
+    }
 }
 
 /// Full firmware section: decoded config space, PHY, LeechCore tuning and raw

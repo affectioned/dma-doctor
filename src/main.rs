@@ -81,7 +81,7 @@ enum Cmd {
     Diagnose,
     /// Diagnosis, then latency and throughput tests.
     Test,
-    /// Everything: diagnosis, latency, throughput and stress test.
+    /// Everything: diagnosis with firmware details, latency, throughput and stress test.
     All,
     /// 4 KiB random read latency test.
     Latency,
@@ -295,7 +295,9 @@ fn run_batch(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
 
     let wants_diag = matches!(cmd, Cmd::Diagnose | Cmd::Test | Cmd::All | Cmd::Firmware);
     if wants_diag {
-        let d = diagnose::run(&libs, &cli.device, cli.verbose, cmd == Cmd::Firmware);
+        // The full check and the firmware command include the firmware dump.
+        let full_firmware = matches!(cmd, Cmd::Firmware | Cmd::All);
+        let d = diagnose::run(&libs, &cli.device, cli.verbose, full_firmware);
         diagnose::summarize(&d);
         grades.push(("Hardware diagnosis", d.verdict.grade()));
         if !d.verdict.can_continue() || matches!(cmd, Cmd::Diagnose | Cmd::Firmware) {
@@ -359,7 +361,7 @@ fn menu(mut cli: Cli) -> i32 {
         ));
         let stress_label = format!("Stress test ({} s, Q stops early)", cli.stress_secs);
         let items = [
-            "Full check: diagnose + latency + throughput + stress (recommended)",
+            "Full check: diagnose + firmware details + latency + throughput + stress (recommended)",
             "Diagnose card (USB / FPGA / PCIe / DMA) — works without a Windows target",
             "Latency test",
             "Throughput test",
