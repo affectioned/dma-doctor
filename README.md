@@ -192,7 +192,9 @@ DMA_DOCTOR_BUNDLE_DIR=$PWD/memprocfs cargo build --release
 ```
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds both
-variants for Windows and Linux and publishes a GitHub Release.
+variants for Windows and Linux and publishes a GitHub Release. Its notes take
+"What's new" from the tag's `## vX.Y.Z` section in [CHANGELOG.md](CHANGELOG.md), so add
+that section before tagging.
 
 ## License
 
