@@ -3,6 +3,11 @@
 Each release's section is copied into its GitHub release notes under "What's new"
 by `scripts/release-notes.sh`. Add a `## vX.Y.Z` section before tagging.
 
+## v1.2.2
+
+- The stress test's slowest-read explanation now matches the measurement: a read well above the expected time (but under the 2 s stall limit) is called out as a brief USB or system delay instead of being described as expected.
+- The gen2 line in Firmware details is split in two: the plain-language status, and the raw PHY bits on their own line.
+
 ## v1.2.1
 
 - **Full check includes firmware details.** The menu's Full check and `dma-doctor all` now run the whole firmware section: decoded config space, PHY state, LeechCore settings, shadow config space and register dumps. All of it is also included in exported reports.

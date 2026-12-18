@@ -465,13 +465,7 @@ pub fn stress_test(s: &Session, secs: u64, allow_quit: bool) -> Grade {
     ui::kv("slowest read", ui::fmt_duration_us(max.as_secs_f64() * 1e6));
     let mbps = b as f64 / 1e6 / elapsed.max(0.001);
     if r > 0 && mbps > 0.0 && max < limits::STALL {
-        // All threads share the link, so one read waits for the others' data too.
-        let expected_ms = (STRESS_THREADS * THROUGHPUT_READ) as f64 / 1e6 / mbps * 1e3;
-        ui::explain(&format!(
-            "{STRESS_THREADS} threads share {mbps:.0} MB/s, so a single 16 MiB read can take about \
-             {expected_ms:.0} ms. That is expected; only reads over {} s count as stalls.",
-            limits::STALL.as_secs()
-        ));
+        ui::explain(&slowest_read_explanation(max.as_secs_f64() * 1e3, mbps));
     }
 
     let rate = if r == 0 { 1.0 } else { f as f64 / r as f64 };
@@ -497,9 +491,55 @@ pub fn stress_test(s: &Session, secs: u64, allow_quit: bool) -> Grade {
     g
 }
 
+/// Explain the stress test's slowest read (below the stall limit) against the
+/// time one 16 MiB read needs when all threads share the measured bandwidth.
+fn slowest_read_explanation(max_ms: f64, mbps: f64) -> String {
+    // All threads share the link, so one read waits for the others' data too.
+    let expected_ms = (STRESS_THREADS * THROUGHPUT_READ) as f64 / 1e6 / mbps * 1e3;
+    let stall = limits::STALL.as_secs();
+    let share = format!(
+        "{STRESS_THREADS} threads share {mbps:.0} MB/s, so a single 16 MiB read takes about \
+         {expected_ms:.0} ms"
+    );
+    if max_ms <= expected_ms * 1.5 {
+        format!(
+            "{share}. The slowest read is in line with that; only reads over {stall} s count as stalls."
+        )
+    } else {
+        format!(
+            "{share}; the slowest read took longer. A one-off delay like this, below the {stall} s \
+             stall limit, is usually a brief USB or operating-system hiccup and does not lower \
+             the grade. Repeated reads over {stall} s would count as stalls."
+        )
+    }
+}
+
 fn failed_reads_hint() {
     ui::hint(
         "Failed reads: an unstable PCIe link (seating, riser, M.2 adapter), the target's IOMMU,",
     );
     ui::hint("or firmware timing problems. Try another slot and run 'diagnose' with -vv.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slowest_read_explanation;
+
+    #[test]
+    fn slowest_read_near_expected_is_in_line() {
+        // Enigma X1 report: 688 ms at 200 MB/s (expected ~671 ms).
+        let e = slowest_read_explanation(688.0, 200.0);
+        assert!(e.contains("about 671 ms") && e.contains("in line"), "{e}");
+    }
+
+    #[test]
+    fn slowest_read_well_above_expected_is_called_out() {
+        // Enigma X1 report: 1.52 s at 199.5 MB/s (expected ~673 ms).
+        let e = slowest_read_explanation(1520.0, 199.5);
+        assert!(
+            e.contains("about 673 ms") && e.contains("took longer"),
+            "{e}"
+        );
+        assert!(!e.contains("in line"), "{e}");
+    }
 }

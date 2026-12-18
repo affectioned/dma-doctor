@@ -383,11 +383,11 @@ pub fn details(dev: &LcDevice, fw_major: u64) {
                 format!("{:#04x}", p.ltssm)
             },
         );
+        ui::kv("gen2", gen2_status(&p));
         ui::kv(
-            "gen2",
+            "gen2 PHY bits",
             format!(
-                "{} (link gen2-capable: {}, target advertises gen2: {})",
-                gen2_status(&p),
+                "link gen2-capable: {}, target advertises gen2: {}",
                 yes_no(p.link_gen2_capable),
                 yes_no(p.partner_gen2)
             ),
