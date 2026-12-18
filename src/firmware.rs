@@ -170,7 +170,9 @@ pub struct Phy {
     pub lane_reversal: u8,
     pub width: u32,
     pub link_up: bool,
-    pub gen2_capable: bool,
+    /// Xilinx `pl_link_gen2_cap`: set only when BOTH card and target support gen2.
+    pub link_gen2_capable: bool,
+    /// Xilinx `pl_link_partner_gen2_supported`: the target advertises gen2.
     pub partner_gen2: bool,
     pub speed_gen: u32,
     pub hot_reset_received: bool,
@@ -184,11 +186,24 @@ pub fn parse_phy(pcie_ro: &[u8]) -> Option<Phy> {
         lane_reversal: (b[1] >> 6) & 0x3,
         width: [1, 2, 4, 8][(b[2] & 0x3) as usize],
         link_up: b[2] & 0x04 != 0,
-        gen2_capable: b[2] & 0x08 != 0,
+        link_gen2_capable: b[2] & 0x08 != 0,
         partner_gen2: b[2] & 0x10 != 0,
         speed_gen: 1 + ((b[2] >> 6) & 1) as u32,
         hot_reset_received: b[3] & 0x01 != 0,
     })
+}
+
+/// Which side, if any, keeps the link at gen1.
+pub fn gen2_status(p: &Phy) -> &'static str {
+    if !p.link_up {
+        "unknown (link down)"
+    } else if p.link_gen2_capable {
+        "gen2 possible: card and target slot both support it"
+    } else if p.partner_gen2 {
+        "gen1 only: the card/firmware doesn't offer gen2 (the target slot supports it)"
+    } else {
+        "gen1 only: the target slot doesn't offer gen2 (the card's own support can't be seen)"
+    }
 }
 
 fn yes_no(b: bool) -> &'static str {
@@ -242,14 +257,13 @@ pub fn summary(dev: &LcDevice, fw_major: u64) {
         ui::kv(
             "PCIe link (PHY)",
             format!(
-                "gen{} x{}, link up: {}; card gen2-capable: {}, target slot gen2: {}",
+                "gen{} x{}, link up: {}",
                 p.speed_gen,
                 p.width,
-                yes_no(p.link_up),
-                yes_no(p.gen2_capable),
-                yes_no(p.partner_gen2)
+                yes_no(p.link_up)
             ),
         );
+        ui::kv("gen2", gen2_status(p));
         if p.link_up && p.speed_gen == 1 && p.width == 1 {
             ui::explain(
                 "gen1 x1 carries about 250 MB/s, more than the FT601 USB 3 bridge (~200 MB/s), \
@@ -355,8 +369,13 @@ pub fn details(dev: &LcDevice, fw_major: u64) {
             },
         );
         ui::kv(
-            "gen2: card / target",
-            format!("{} / {}", yes_no(p.gen2_capable), yes_no(p.partner_gen2)),
+            "gen2",
+            format!(
+                "{} (link gen2-capable: {}, target advertises gen2: {})",
+                gen2_status(&p),
+                yes_no(p.link_gen2_capable),
+                yes_no(p.partner_gen2)
+            ),
         );
         ui::kv("hot reset received", yes_no(p.hot_reset_received));
     }
@@ -536,8 +555,26 @@ mod tests {
         let p = parse_phy(&regs).unwrap();
         assert_eq!(p.ltssm, 0x16);
         assert_eq!(p.initial_width, 1);
-        assert!(p.link_up && p.gen2_capable && !p.partner_gen2);
+        assert!(p.link_up && p.link_gen2_capable && !p.partner_gen2);
         assert_eq!((p.speed_gen, p.width), (1, 1));
+    }
+
+    #[test]
+    fn gen2_status_names_the_limiting_side() {
+        let mut regs = vec![0u8; 0x20];
+        // Link up, target advertises gen2, link not gen2-capable (as on the Enigma X1 report).
+        regs[0x0c] = 0x04 | 0x10;
+        let p = parse_phy(&regs).unwrap();
+        assert!(gen2_status(&p).contains("card/firmware doesn't offer gen2"));
+        regs[0x0c] = 0x04;
+        assert!(gen2_status(&parse_phy(&regs).unwrap()).contains("target slot doesn't offer"));
+        regs[0x0c] = 0x04 | 0x08 | 0x10;
+        assert!(gen2_status(&parse_phy(&regs).unwrap()).starts_with("gen2 possible"));
+        regs[0x0c] = 0x10;
+        assert_eq!(
+            gen2_status(&parse_phy(&regs).unwrap()),
+            "unknown (link down)"
+        );
     }
 
     #[test]
