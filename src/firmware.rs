@@ -291,6 +291,12 @@ pub fn details(dev: &LcDevice, fw_major: u64) {
     let cfg = cfg.as_deref().map(|c| &c[..c.len().min(CFG_LEN)]);
     match cfg.and_then(|c| parse_header(c).map(|h| (c, h))) {
         Some((c, h)) => {
+            ui::info("Decoded from the Xilinx PCIe core's own configuration space:");
+            ui::explain(
+                "These are the core's registers. Values the firmware sets in its shadow \
+                 configuration space (below) are not merged in, and the target may be answered \
+                 with those instead, so this is not necessarily what the target sees.",
+            );
             ui::kv("vendor:device", id_line(&h));
             ui::kv(
                 "subsystem",
@@ -299,13 +305,19 @@ pub fn details(dev: &LcDevice, fw_major: u64) {
             ui::kv(
                 "command / status",
                 format!(
-                    "{:#06x} / {:#06x} (memory decode {}, bus master {})",
+                    "{:#06x} / {:#06x} (core register: memory decode {}, bus master {})",
                     h.command,
                     h.status,
                     if h.command & 0x2 != 0 { "on" } else { "off" },
                     if h.command & 0x4 != 0 { "on" } else { "off" }
                 ),
             );
+            if h.command & 0x6 != 0x6 {
+                ui::explain(
+                    "Off here does not by itself mean DMA is blocked: PCILeech firmware issues its \
+                     reads from its own logic. The raw DMA read in Step 5 shows whether reads work.",
+                );
+            }
             ui::kv("header type", format!("{:#04x}", h.header_type));
             for (i, bar) in h.bars.iter().enumerate() {
                 if *bar == 0 {
@@ -420,7 +432,10 @@ pub fn details(dev: &LcDevice, fw_major: u64) {
         }
     }
     if let Some(c) = cfg {
-        ui::dump("PCIe configuration space (0x000-0x1ff)", c);
+        ui::dump(
+            "PCIe configuration space, Xilinx core's own (0x000-0x1ff)",
+            c,
+        );
     }
     let banks = [
         (
