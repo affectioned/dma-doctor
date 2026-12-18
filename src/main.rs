@@ -42,7 +42,7 @@ struct Cli {
     #[arg(long, global = true, value_name = "DIR")]
     lib_dir: Option<PathBuf>,
 
-    /// Also write a plain-text report to this file (attach it when asking for help).
+    /// Mirror all console output to a plain-text log file.
     #[arg(long, global = true, value_name = "FILE")]
     log: Option<PathBuf>,
 
@@ -54,7 +54,7 @@ struct Cli {
     #[arg(long, default_value_t = 10, global = true)]
     throughput_secs: u64,
 
-    /// Stress test duration in seconds (0 = until 'Q' is pressed; interactive only).
+    /// Stress test duration in seconds (press Q to stop early in a terminal).
     #[arg(long, default_value_t = 60, global = true)]
     stress_secs: u64,
 
@@ -206,7 +206,7 @@ fn run_check(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
             symbol_server: cli.symbol_server,
             latency_secs: cli.latency_secs,
             throughput_secs: cli.throughput_secs,
-            stress_secs: if interactive { 0 } else { cli.stress_secs },
+            stress_secs: cli.stress_secs,
         },
     );
     if cmd == Cmd::Usb {
@@ -319,12 +319,10 @@ fn run_batch(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
         ));
     }
     if matches!(cmd, Cmd::All | Cmd::Stress) {
-        let secs = if interactive {
-            0
-        } else {
-            cli.stress_secs.max(1)
-        };
-        grades.push(("Stress test", bench::stress_test(&session, secs)));
+        grades.push((
+            "Stress test",
+            bench::stress_test(&session, cli.stress_secs, interactive),
+        ));
     }
     ui::capture_native(|| drop(session));
     finish(&grades)
@@ -354,12 +352,13 @@ fn menu(mut cli: Cli) -> i32 {
             style(["normal", "-v", "-vv", "-vvv"][cli.verbose.min(3) as usize]).green(),
             style(if cli.symbol_server { "on" } else { "off" }).green()
         ));
+        let stress_label = format!("Stress test ({} s, Q stops early)", cli.stress_secs);
         let items = [
             "Full check: diagnose + latency + throughput + stress (recommended)",
             "Diagnose card (USB / FPGA / PCIe / DMA) — works without a Windows target",
             "Latency test",
             "Throughput test",
-            "Stress test (until Q)",
+            stress_label.as_str(),
             "Show FT60x USB devices",
             "Export last report (Markdown + JSON, e.g. to paste into an LLM)",
             "Change device connection string",

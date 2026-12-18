@@ -23,6 +23,16 @@ DMA Doctor replaces [dma-speed-test](https://github.com/affectioned/dma-speed-te
 Its tests are modelled on *Lone's DMA Test Tool* (C#/.NET, MIT licensed, no longer
 online). The code is a from-scratch Rust implementation that adds staged hardware diagnostics.
 
+## Screenshots
+
+Hardware diagnosis of an Enigma X1 board (PCIe link, raw DMA, verdict):
+
+![Hardware diagnosis](docs/images/diagnose.png)
+
+MemProcFS initialization, latency and throughput tests, and the stress test running:
+
+![Benchmarks](docs/images/benchmarks.png)
+
 ## Quick start
 
 1. Download the build for your OS from **Releases**:
@@ -71,9 +81,11 @@ dma-doctor -d "fpga://algo=1" -vv diagnose --log report.txt
 |---|---|
 | `-d, --device` | LeechCore connection string (default `fpga`). See the [LeechCore wiki](https://github.com/ufrisk/LeechCore/wiki). |
 | `-v / -vv / -vvv` | More LeechCore/MemProcFS output (`-vvv` traces every TLP). |
-| `--log FILE` | Write a plain-text report. **Attach it when asking for help.** |
+| `--report FILE` | Save a structured report of the run: Markdown, or JSON if `FILE` ends in `.json`. See [Sharing a report](#sharing-a-report). |
+| `--log FILE` | Mirror the full console output to a plain-text file. |
+| `--symbol-server` | Let MemProcFS download debug symbols from Microsoft (off by default; only needed for very new Windows builds on the target). |
 | `--lib-dir DIR` | Use MemProcFS libraries from `DIR` (or set `DMA_DOCTOR_LIB_DIR`). |
-| `--latency-secs`, `--throughput-secs`, `--stress-secs` | Test durations. |
+| `--latency-secs`, `--throughput-secs`, `--stress-secs` | Test durations (defaults 10 / 10 / 60 s). In a terminal, Q ends the stress test early. |
 
 Exit codes: `0` passed, `1` a test failed, `2` could not run (e.g. libraries missing).
 
@@ -88,6 +100,21 @@ Grades are heuristics for FT601 (USB 3) boards. You can tune them in `src/bench.
 
 Any failed reads lower the grade. More than 1 % failed reads is a FAIL. Throughput under ~45 MB/s
 usually means a USB 2.0 connection.
+
+## Sharing a report
+
+Every check can be exported, so you can paste the result into a GitHub issue,
+a forum post, or an LLM ("what is wrong with my DMA card?"):
+
+- **Menu:** run a check, then choose **Export last report**. It writes
+  `dma-doctor-report-<time>.md` and `.json` to the current folder.
+- **Command line:** `dma-doctor all --report report.md` (or `report.json`).
+
+A report contains the tool version, host OS, settings, every step with its
+values, warnings and hints, the grades, and the lines LeechCore/MemProcFS print
+themselves (board, PCIe link, read statistics). It opens with a short
+explanation of the tool, so an LLM has the context it needs. Your home folder is
+replaced by `~`, and no host or user names are collected.
 
 ## Antivirus false positives
 

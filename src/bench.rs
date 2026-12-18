@@ -351,12 +351,14 @@ pub fn throughput_test(s: &Session, secs: u64) -> Grade {
     g
 }
 
-/// `secs == 0` runs until the user presses Q (interactive terminals only).
-pub fn stress_test(s: &Session, secs: u64) -> Grade {
+/// Runs for `secs` seconds. With `allow_quit` (interactive terminal) pressing
+/// Q / Esc / Ctrl+C ends it early.
+pub fn stress_test(s: &Session, secs: u64, allow_quit: bool) -> Grade {
     ui::header(&format!(
         "Stress test · 16 MiB reads × {STRESS_THREADS} threads"
     ));
-    let interactive = secs == 0;
+    let secs = secs.max(1);
+    let interactive = allow_quit && std::io::IsTerminal::is_terminal(&std::io::stdin());
     let reads = AtomicU64::new(0);
     let failed = AtomicU64::new(0);
     let bytes = AtomicU64::new(0);
@@ -364,13 +366,12 @@ pub fn stress_test(s: &Session, secs: u64) -> Grade {
     let stop = AtomicBool::new(false);
     let start = Instant::now();
 
+    ui::info(format!("Running for {secs} s…"));
     if interactive {
         ui::line(format!(
             "{}",
-            console::style("Press 'Q' to stop the stress test").yellow()
+            console::style("Press 'Q' to stop early").yellow()
         ));
-    } else {
-        ui::info(format!("Running for {secs} s…"));
     }
     let raw = interactive && crossterm::terminal::enable_raw_mode().is_ok();
 
@@ -401,7 +402,7 @@ pub fn stress_test(s: &Session, secs: u64) -> Grade {
         }
         let mut last_print = Instant::now();
         loop {
-            if !interactive && start.elapsed() >= Duration::from_secs(secs) {
+            if start.elapsed() >= Duration::from_secs(secs) {
                 break;
             }
             if interactive {
@@ -429,7 +430,7 @@ pub fn stress_test(s: &Session, secs: u64) -> Grade {
                 let el = start.elapsed().as_secs_f64();
                 let _ = write!(
                     std::io::stdout(),
-                    "\r  {:>5.0} s   reads {:>7}   failed {:>5}   {:>7.1} MB/s   ",
+                    "\r  {:>5.0} / {secs} s   reads {:>7}   failed {:>5}   {:>7.1} MB/s   ",
                     el,
                     reads.load(Relaxed),
                     failed.load(Relaxed),
