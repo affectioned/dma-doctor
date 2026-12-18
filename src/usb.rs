@@ -109,10 +109,12 @@ pub fn scan() -> Result<Vec<UsbDevice>, String> {
         if ok == 0 {
             return None;
         }
-        // REG_MULTI_SZ / REG_SZ: take everything, separate entries with '|'.
+        // REG_SZ / REG_MULTI_SZ: keep the first entry. Device descriptions may be
+        // INF-indirect ("@oem.inf,%desc%;Readable Name"): keep the readable part.
         let s: String = String::from_utf16_lossy(&buf);
-        let parts: Vec<&str> = s.split('\0').take_while(|p| !p.is_empty()).collect();
-        Some(parts.join("|"))
+        let first = s.split('\0').next().unwrap_or("");
+        let readable = first.rsplit(';').next().unwrap_or(first).trim();
+        (!readable.is_empty()).then(|| readable.to_string())
     }
 
     let enumerator = wide("USB");

@@ -57,6 +57,12 @@ struct Cli {
     #[arg(long, default_value_t = 60, global = true)]
     stress_secs: u64,
 
+    /// Allow MemProcFS to download debug symbols from the Microsoft Symbol Server
+    /// (Windows shows Microsoft's symbol license dialog on first use). Off by default;
+    /// the bundled offline symbol database covers most Windows builds.
+    #[arg(long, global = true)]
+    symbol_server: bool,
+
     /// Disable coloured output.
     #[arg(long, global = true)]
     no_color: bool,
@@ -212,7 +218,8 @@ fn run_batch(cli: &Cli, cmd: Cmd, interactive: bool) -> i32 {
         }
     }
 
-    let Some(session) = bench::open_session(&libs, &cli.device, cli.verbose) else {
+    let Some(session) = bench::open_session(&libs, &cli.device, cli.verbose, cli.symbol_server)
+    else {
         if !wants_diag {
             ui::hint("Run the 'diagnose' command to check the card at the hardware level.");
         }
@@ -260,10 +267,11 @@ fn menu(mut cli: Cli) -> i32 {
     loop {
         ui::blank();
         ui::line(format!(
-            "{} device: {}   verbosity: {}",
+            "{} device: {}   verbosity: {}   symbol server: {}",
             ui::dim("settings ·"),
             style(&cli.device).green(),
-            style(["normal", "-v", "-vv", "-vvv"][cli.verbose.min(3) as usize]).green()
+            style(["normal", "-v", "-vv", "-vvv"][cli.verbose.min(3) as usize]).green(),
+            style(if cli.symbol_server { "on" } else { "off" }).green()
         ));
         let items = [
             "Full check: diagnose + latency + throughput + stress (recommended)",
@@ -274,6 +282,7 @@ fn menu(mut cli: Cli) -> i32 {
             "Show FT60x USB devices",
             "Change device connection string",
             "Change logging level",
+            "Toggle Microsoft symbol server (only needed for very new Windows builds)",
             "Exit",
         ];
         let Ok(choice) = Select::with_theme(&theme)
@@ -345,6 +354,17 @@ fn menu(mut cli: Cli) -> i32 {
                 {
                     cli.verbose = i as u8;
                     ui::ok(format!("Logging level set to {}", opts[i]));
+                }
+            }
+            8 => {
+                cli.symbol_server = !cli.symbol_server;
+                if cli.symbol_server {
+                    ui::ok("Symbol server enabled.");
+                    ui::hint(
+                        "Windows may ask you to accept Microsoft's symbol license on first use.",
+                    );
+                } else {
+                    ui::ok("Symbol server disabled (offline symbols only).");
                 }
             }
             _ => return 0,

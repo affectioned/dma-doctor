@@ -39,7 +39,7 @@ pub struct Session<'a> {
     ranges: Vec<(u64, u64)>,
 }
 
-pub fn vmm_args(device: &str, verbose: u8) -> Vec<String> {
+pub fn vmm_args(device: &str, verbose: u8, symbol_server: bool) -> Vec<String> {
     // -norefresh: no background refresh threads competing with the benchmark.
     let mut a: Vec<String> = [
         "-device",
@@ -51,6 +51,12 @@ pub fn vmm_args(device: &str, verbose: u8) -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect();
+    if !symbol_server {
+        // Don't contact the Microsoft Symbol Server: on first use it pops up a
+        // license dialog that blocks initialization. The offline info.db covers
+        // most Windows kernels; --symbol-server opts back in.
+        a.push("-disable-symbolserver".into());
+    }
     for (lvl, flag) in [(1, "-v"), (2, "-vv"), (3, "-vvv")] {
         if verbose >= lvl {
             a.push(flag.into());
@@ -61,9 +67,14 @@ pub fn vmm_args(device: &str, verbose: u8) -> Vec<String> {
 
 /// Initialise MemProcFS, retrieve the memory map and look up a process.
 /// Returns `None` (after explaining why) if MemProcFS cannot be used.
-pub fn open_session<'a>(libs: &NativeLibs, device: &str, verbose: u8) -> Option<Session<'a>> {
+pub fn open_session<'a>(
+    libs: &NativeLibs,
+    device: &str,
+    verbose: u8,
+    symbol_server: bool,
+) -> Option<Session<'a>> {
     ui::header("MemProcFS initialization");
-    let args = vmm_args(device, verbose);
+    let args = vmm_args(device, verbose, symbol_server);
     ui::info(format!("Starting vmm with: {}", args.join(" ")));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     ui::flush();
@@ -79,6 +90,10 @@ pub fn open_session<'a>(libs: &NativeLibs, device: &str, verbose: u8) -> Option<
                 "• MemProcFS fully supports Windows targets; other OSes have limited support.",
             );
             ui::hint("• VBS / HVCI / Hyper-V on the target can prevent locating the kernel.");
+            ui::hint(
+                "• If the target runs a very new Windows build, its symbols may not be in the",
+            );
+            ui::hint("  offline database: retry with --symbol-server (or enable it in the menu).");
             ui::hint("• Re-run with -vv to see where vmm stops.");
             return None;
         }
@@ -143,6 +158,7 @@ fn process_lookup(vmm: &Vmm) {
         return;
     }
     ui::warn("No well-known process found — OS analysis is limited. Memory tests still run.");
+    ui::hint("A very new Windows build may need online symbols: use --symbol-server.");
 }
 
 /// Tiny xorshift PRNG; good enough to spread reads over RAM.
