@@ -9,6 +9,3 @@ report*.txt
 *.so
 *.dylib
 info.db
-
-# Old installed copy of the original .NET release (kept locally for reference only)
-/github.lonedma.dmatest/
