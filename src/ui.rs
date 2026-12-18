@@ -23,7 +23,8 @@ pub fn set_log_file(path: &Path) -> io::Result<()> {
 /// Write a line to stdout and the report file.
 pub fn line(s: impl AsRef<str>) {
     let s = s.as_ref();
-    println!("{s}");
+    // Ignore write errors (e.g. output piped into `head`) instead of panicking.
+    let _ = writeln!(io::stdout(), "{s}");
     log_only(s);
 }
 

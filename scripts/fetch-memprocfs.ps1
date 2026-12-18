@@ -16,7 +16,7 @@ $files = @(
 )
 $licenses = @("LICENSE.txt", "license_info_all.txt", "license_dbghelp.txt", "license_lz4.txt", "redist_vcruntime.txt", "redist_dbghelp.txt")
 
-$release = Invoke-RestMethod -Headers @{ "User-Agent" = "lone-dma-test" } `
+$release = Invoke-RestMethod -Headers @{ "User-Agent" = "dma-doctor" } `
     -Uri "https://api.github.com/repos/ufrisk/MemProcFS/releases/tags/$Tag"
 $asset = $release.assets | Where-Object { $_.name -like $AssetPattern } | Select-Object -First 1
 if (-not $asset) { throw "No asset matching '$AssetPattern' in MemProcFS $Tag" }

@@ -1,6 +1,6 @@
 //! Optional single-file bundling of the MemProcFS native libraries.
 //!
-//! When `LONE_DMA_BUNDLE_DIR` points at an extracted MemProcFS release, the
+//! When `DMA_DOCTOR_BUNDLE_DIR` points at an extracted MemProcFS release, the
 //! files listed below are embedded into the executable and unpacked to a
 //! per-user cache folder on first run (see src/bundle.rs). Without the
 //! variable the build is "slim" and loads the libraries from disk.
@@ -34,12 +34,12 @@ const UNIX_FILES: &[&str] = &[
 ];
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=LONE_DMA_BUNDLE_DIR");
+    println!("cargo:rerun-if-env-changed=DMA_DOCTOR_BUNDLE_DIR");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("bundle_files.rs");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let mut code = String::new();
 
-    match env::var_os("LONE_DMA_BUNDLE_DIR") {
+    match env::var_os("DMA_DOCTOR_BUNDLE_DIR") {
         None => {
             code.push_str(
                 "pub const HASH: &str = \"\";\npub static FILES: &[(&str, &[u8])] = &[];\n",
@@ -60,7 +60,7 @@ fn main() {
                 println!("cargo:rerun-if-changed={}", p.display());
                 let bytes = std::fs::read(&p).unwrap_or_else(|e| {
                     panic!(
-                        "LONE_DMA_BUNDLE_DIR is set but {} cannot be read: {e}",
+                        "DMA_DOCTOR_BUNDLE_DIR is set but {} cannot be read: {e}",
                         p.display()
                     )
                 });

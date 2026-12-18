@@ -3,6 +3,7 @@
 use crate::native::NativeLibs;
 use crate::ui::{self, Grade};
 use memprocfs::{FLAG_NOCACHE, Vmm};
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -411,7 +412,8 @@ pub fn stress_test(s: &Session, secs: u64) -> Grade {
             if last_print.elapsed() >= Duration::from_secs(1) {
                 last_print = Instant::now();
                 let el = start.elapsed().as_secs_f64();
-                print!(
+                let _ = write!(
+                    std::io::stdout(),
                     "\r  {:>5.0} s   reads {:>7}   failed {:>5}   {:>7.1} MB/s   ",
                     el,
                     reads.load(Relaxed),
@@ -427,7 +429,7 @@ pub fn stress_test(s: &Session, secs: u64) -> Grade {
     if raw {
         let _ = crossterm::terminal::disable_raw_mode();
     }
-    println!();
+    ui::line("");
     ui::info("Ending test…");
 
     let elapsed = start.elapsed().as_secs_f64();

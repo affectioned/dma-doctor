@@ -1,4 +1,4 @@
-//! Lone DMA Test — PCILeech FPGA card diagnostics and benchmarks.
+//! DMA Doctor — PCILeech FPGA card diagnostics and benchmarks.
 //!
 //! For educational and research purposes only. See README.md.
 
@@ -21,7 +21,7 @@ const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "lone-dma-test",
+    name = "dma-doctor",
     version,
     about = "PCILeech FPGA DMA card tester and troubleshooter"
 )]
@@ -118,9 +118,7 @@ fn main() {
 fn banner() {
     ui::line(format!(
         "{}",
-        style(format!("Lone's DMA Test Tool v{VERSION}"))
-            .cyan()
-            .bold()
+        style(format!("DMA Doctor v{VERSION}")).cyan().bold()
     ));
     ui::line(format!("{}", ui::dim(REPO_URL)));
     ui::blank();
@@ -142,7 +140,7 @@ fn pause() {
         return;
     }
     ui::blank();
-    println!("{}", ui::dim("Press Enter to exit…"));
+    ui::line(format!("{}", ui::dim("Press Enter to exit…")));
     let _ = std::io::stdin().read_line(&mut String::new());
 }
 

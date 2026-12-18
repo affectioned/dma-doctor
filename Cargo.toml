@@ -1,10 +1,10 @@
 [package]
-name = "lone-dma-test"
-version = "4.0.0"
+name = "dma-doctor"
+version = "1.0.0"
 edition = "2024"
 description = "PCILeech FPGA DMA card tester and troubleshooter (MemProcFS/LeechCore)"
 license = "MIT"
-repository = "https://github.com/affectioned/lone-dma-test"
+repository = "https://github.com/affectioned/dma-doctor"
 readme = "README.md"
 keywords = ["dma", "pcileech", "fpga", "memprocfs", "diagnostics"]
 categories = ["command-line-utilities", "hardware-support"]

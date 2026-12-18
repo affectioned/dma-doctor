@@ -26,7 +26,7 @@ mod names {
 }
 
 /// Environment variable that overrides where native libraries are loaded from.
-pub const ENV_LIB_DIR: &str = "LONE_DMA_LIB_DIR";
+pub const ENV_LIB_DIR: &str = "DMA_DOCTOR_LIB_DIR";
 
 #[derive(Debug, Clone)]
 pub struct NativeLibs {

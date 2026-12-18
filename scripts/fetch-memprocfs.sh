@@ -18,7 +18,7 @@ FILES=(vmm.so leechcore.so leechcore_driver.so leechcore_ft601_driver_linux.so
        libMSCompression.so libpdbcrust.so libpdbcrust2.so info.db)
 LICENSES=(LICENSE.txt license_info_all.txt license_libmscompression.txt license_libpdbcrust.txt license_lz4.txt)
 
-url=$(curl -fsSL -H "User-Agent: lone-dma-test" \
+url=$(curl -fsSL -H "User-Agent: dma-doctor" \
   "https://api.github.com/repos/ufrisk/MemProcFS/releases/tags/${TAG}" |
   grep -o '"browser_download_url": *"[^"]*'"${ARCH}"'[^"]*\.tar\.gz"' | head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')
 [ -n "$url" ] || { echo "no ${ARCH} asset in MemProcFS ${TAG}" >&2; exit 1; }

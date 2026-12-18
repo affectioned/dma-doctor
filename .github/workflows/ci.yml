@@ -31,6 +31,6 @@ jobs:
         shell: bash
         run: |
           set +e
-          ./target/release/lone-dma-test --no-color diagnose < /dev/null
+          ./target/release/dma-doctor --no-color diagnose < /dev/null
           code=$?
           [ "$code" -eq 2 ] || { echo "expected exit code 2, got $code"; exit 1; }

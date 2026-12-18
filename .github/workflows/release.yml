@@ -20,10 +20,10 @@ jobs:
         include:
           - os: windows-latest
             name: windows-x64
-            exe: lone-dma-test.exe
+            exe: dma-doctor.exe
           - os: ubuntu-22.04 # older glibc = runs on more distros
             name: linux-x64
-            exe: lone-dma-test
+            exe: dma-doctor
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
       - name: Fetch MemProcFS libraries
         shell: bash
         run: |
-          PKG="dist/lone-dma-test-${{ matrix.name }}"
+          PKG="dist/dma-doctor-${{ matrix.name }}"
           mkdir -p "$PKG"
           if [ "$RUNNER_OS" = "Windows" ]; then
             pwsh -File scripts/fetch-memprocfs.ps1 -Dest "$PKG"
@@ -47,7 +47,7 @@ jobs:
       - name: Build standalone executable
         shell: bash
         run: |
-          LONE_DMA_BUNDLE_DIR="$PWD/dist/lone-dma-test-${{ matrix.name }}" cargo build --release
+          DMA_DOCTOR_BUNDLE_DIR="$PWD/dist/dma-doctor-${{ matrix.name }}" cargo build --release
           cp "target/release/${{ matrix.exe }}" "dist/standalone-${{ matrix.exe }}"
 
       # 2) Portable archive: small executable with the libraries next to it.
@@ -56,15 +56,15 @@ jobs:
         run: |
           touch build.rs   # force build.rs to re-run without the bundle
           cargo build --release
-          PKG="lone-dma-test-${{ matrix.name }}"
+          PKG="dma-doctor-${{ matrix.name }}"
           cp "target/release/${{ matrix.exe }}" "dist/$PKG/"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$PKG.zip" "$PKG" > /dev/null
-            mv "standalone-${{ matrix.exe }}" "lone-dma-test-${{ matrix.name }}-standalone.exe"
+            mv "standalone-${{ matrix.exe }}" "dma-doctor-${{ matrix.name }}-standalone.exe"
           else
             tar -czf "$PKG.tar.gz" "$PKG"
-            mv "standalone-${{ matrix.exe }}" "lone-dma-test-${{ matrix.name }}-standalone"
+            mv "standalone-${{ matrix.exe }}" "dma-doctor-${{ matrix.name }}-standalone"
           fi
 
       - uses: actions/upload-artifact@v4
@@ -95,9 +95,9 @@ jobs:
 
             | Download | What it is |
             |---|---|
-            | `lone-dma-test-windows-x64-standalone.exe` | Single file — just run it. Unpacks MemProcFS to `%LOCALAPPDATA%\lone-dma-test` on first start. |
-            | `lone-dma-test-windows-x64.zip` | Portable folder: exe + MemProcFS DLLs side by side. |
-            | `lone-dma-test-linux-x64-standalone` | Single file for Linux (`chmod +x`, needs `libusb-1.0`). |
-            | `lone-dma-test-linux-x64.tar.gz` | Portable folder for Linux, includes the udev rule. |
+            | `dma-doctor-windows-x64-standalone.exe` | Single file — just run it. Unpacks MemProcFS to `%LOCALAPPDATA%\dma-doctor` on first start. |
+            | `dma-doctor-windows-x64.zip` | Portable folder: exe + MemProcFS DLLs side by side. |
+            | `dma-doctor-linux-x64-standalone` | Single file for Linux (`chmod +x`, needs `libusb-1.0`). |
+            | `dma-doctor-linux-x64.tar.gz` | Portable folder for Linux, includes the udev rule. |
 
             Bundles MemProcFS/LeechCore (AGPL-3.0, © Ulf Frisk, source: https://github.com/ufrisk/MemProcFS) and the FTDI D3XX library; license texts are in the archives under `third-party/`.

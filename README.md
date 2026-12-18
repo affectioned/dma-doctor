@@ -1,4 +1,4 @@
-# Lone's DMA Test Tool (Rust edition)
+# DMA Doctor
 
 A cross-platform (Windows + Linux) tester and troubleshooter for
 **PCILeech-compatible FPGA DMA cards**, built on
@@ -19,22 +19,22 @@ It answers two questions:
 > provided "AS IS", without warranty of any kind; the authors are not liable for
 > any damage or misuse. See [LICENSE](LICENSE).
 
-This is a from-scratch Rust rewrite of *Lone's DMA Test Tool* (originally C#/.NET,
-MIT licensed, `github.com/lone-dma/Lone-DMA-Test`, no longer online).
-It keeps the same tests and adds staged hardware diagnostics.
+DMA Doctor replaces [dma-speed-test](https://github.com/affectioned/dma-speed-test), which is now archived.
+Its tests are modelled on *Lone's DMA Test Tool* (C#/.NET, MIT licensed, no longer
+online). The code is a from-scratch Rust implementation that adds staged hardware diagnostics.
 
 ## Quick start
 
 1. Download the build for your OS from **Releases**:
-   - **Windows:** `lone-dma-test-windows-x64-standalone.exe`. One file, just run it.
-   - **Linux:** `lone-dma-test-linux-x64-standalone`, then `chmod +x` it and run it with `sudo` (or install the udev rule below).
+   - **Windows:** `dma-doctor-windows-x64-standalone.exe`. One file, just run it.
+   - **Linux:** `dma-doctor-linux-x64-standalone`, then `chmod +x` it and run it with `sudo` (or install the udev rule below).
    - Prefer a folder with the DLLs next to the exe? Use the `.zip` / `.tar.gz` builds.
 2. Connect the card: PCIe side in the **target** PC (powered on), USB side to a
    **USB 3** port of the PC running this tool.
 3. Run it. Without arguments you get an interactive menu. Pick **Full check**.
 
 The standalone build unpacks the MemProcFS libraries once to
-`%LOCALAPPDATA%\lone-dma-test\` (Windows) or `~/.cache/lone-dma-test/` (Linux).
+`%LOCALAPPDATA%\dma-doctor\` (Windows) or `~/.cache/dma-doctor/` (Linux).
 
 ## What the diagnosis checks
 
@@ -57,12 +57,12 @@ Windows target.
 ## Command line
 
 ```
-lone-dma-test                     # interactive menu
-lone-dma-test diagnose            # hardware diagnosis only
-lone-dma-test test                # diagnose + latency + throughput
-lone-dma-test all --stress-secs 120
-lone-dma-test usb                 # list FT60x USB devices
-lone-dma-test -d "fpga://algo=1" -vv diagnose --log report.txt
+dma-doctor                     # interactive menu
+dma-doctor diagnose            # hardware diagnosis only
+dma-doctor test                # diagnose + latency + throughput
+dma-doctor all --stress-secs 120
+dma-doctor usb                 # list FT60x USB devices
+dma-doctor -d "fpga://algo=1" -vv diagnose --log report.txt
 ```
 
 | Option | Meaning |
@@ -70,7 +70,7 @@ lone-dma-test -d "fpga://algo=1" -vv diagnose --log report.txt
 | `-d, --device` | LeechCore connection string (default `fpga`). See the [LeechCore wiki](https://github.com/ufrisk/LeechCore/wiki). |
 | `-v / -vv / -vvv` | More LeechCore/MemProcFS output (`-vvv` traces every TLP). |
 | `--log FILE` | Write a plain-text report. **Attach it when asking for help.** |
-| `--lib-dir DIR` | Use MemProcFS libraries from `DIR` (or set `LONE_DMA_LIB_DIR`). |
+| `--lib-dir DIR` | Use MemProcFS libraries from `DIR` (or set `DMA_DOCTOR_LIB_DIR`). |
 | `--latency-secs`, `--throughput-secs`, `--stress-secs` | Test durations. |
 
 Exit codes: `0` passed, `1` a test failed, `2` could not run (e.g. libraries missing).
@@ -111,7 +111,7 @@ Single-file build with the libraries embedded:
 
 ```sh
 scripts/fetch-memprocfs.sh memprocfs
-LONE_DMA_BUNDLE_DIR=$PWD/memprocfs cargo build --release
+DMA_DOCTOR_BUNDLE_DIR=$PWD/memprocfs cargo build --release
 ```
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds both
