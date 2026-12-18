@@ -27,8 +27,9 @@ online). The code is a from-scratch Rust implementation that adds staged hardwar
 
 DMA Doctor v1.2.2 output, rendered from the report of a real Full check on an Enigma X1
 board (firmware v4.13). Some repeated lines are left out.
-[`scripts/render-screenshots.py`](scripts/render-screenshots.py) draws them; to refresh them,
-update its values from a new report and run it.
+[`scripts/render-screenshots.py`](scripts/render-screenshots.py) draws them from an exported
+report: run a Full check on a card, export the report, then
+`python scripts/render-screenshots.py dma-doctor-report-….json` (or `.md`).
 
 Hardware diagnosis: USB, FPGA connection with the firmware summary, PCIe link and raw DMA:
 

@@ -1,28 +1,51 @@
-"""Render the README screenshots (docs/images/*.png) as terminal-style images.
+"""Render the README screenshots (docs/images/*.png) from a DMA Doctor report.
 
-The values below are copied by hand from the exported report
-(`--report` / menu "Export last report") of a real Full check on an Enigma X1
-(DMA Doctor v1.2.2). The line formats match src/ui.rs (header, [i], [ OK ],
-key/value, explanation, native, grade badge) and the colours are the Windows
-Terminal "Campbell" scheme. The stress test's progress line is an estimate:
-reports only keep the final totals.
+Give it a report exported from a Full check on a real card (`--report FILE` or
+the menu's "Export last report"), as JSON or Markdown:
 
-To refresh the images for a new version: run a Full check on a card, export
-the report, update the values below, then run
+    python scripts/render-screenshots.py REPORT.json            # writes docs/images
+    python scripts/render-screenshots.py REPORT.md OUT_DIR
 
-    python scripts/render-screenshots.py            # writes docs/images
-    python scripts/render-screenshots.py OUT_DIR
+It draws three images, using the line formats of src/ui.rs and the Windows
+Terminal "Campbell" colours:
+
+  diagnose.png    Steps 2-5 of the hardware diagnosis
+  firmware.png    "Firmware details" up to the start of the config-space dump
+  benchmarks.png  MemProcFS initialization, the tests and the summary
+
+What differs from a real screen capture:
+  - MemProcFS's "[SYMBOL]" lines and their explanation are left out (compactness).
+  - The stress test's live progress line is estimated from the final totals;
+    reports don't keep it.
+  - Step 1 is not drawn: on screen it shows the full library path.
+
+JSON reports are read exactly. Markdown reports are parsed back from DMA Doctor's
+own layout; there, plain "- text" lines are drawn as "[i]" lines.
 
 Requires Pillow (pip install pillow).
 """
+import json
 import os
+import re
 import sys
+
 from PIL import Image, ImageDraw, ImageFont
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "docs", "images"
-)
 COLS = 112
+LH = 21
+PAD = 14
+CONFIG_DUMP_ROWS = 7
+
+BG = (12, 12, 12)
+FG = (204, 204, 204)
+DIM = (128, 128, 128)
+CYAN = (58, 150, 221)
+BCYAN = (97, 214, 214)
+GREEN = (19, 161, 14)
+YELLOW = (193, 156, 0)
+RED = (197, 15, 31)
+WHITE = (242, 242, 242)
+BLACK = (12, 12, 12)
 
 
 def load_font(size):
@@ -42,49 +65,144 @@ def load_font(size):
 
 FONT = load_font(16)
 CW = FONT.getlength("M")
-LH = 21
-PAD = 14
 
-BG = (12, 12, 12)
-FG = (204, 204, 204)
-DIM = (128, 128, 128)
-CYAN = (58, 150, 221)
-BCYAN = (97, 214, 214)
-GREEN = (19, 161, 14)
-YELLOW = (193, 156, 0)
-BLACK = (12, 12, 12)
 
-# A line is a list of (text, fg, bg, bold) segments.
+# ---------------------------------------------------------------- reading ----
+
+def read_report(path):
+    """Return {"version", "sections": [{"title", "entries": [...]}]}."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if path.lower().endswith(".json"):
+        r = json.loads(text)
+        return {"version": r.get("version", "?"), "sections": r["sections"]}
+    return parse_markdown(text)
+
+
+def parse_markdown(text):
+    version = (re.search(r"DMA Doctor v(\S+)", text) or [None, "?"])[1]
+    # The Markdown layout keeps the summary as tables at the top, not as a section.
+    summary = [
+        {"type": "result", "text": m[1], "grade": m[2]}
+        for m in re.finditer(r"^\| ([^|*]+?) \| ([A-Z]+) \|$", text, re.M)
+    ]
+    if m := re.search(r"^\| \*\*Overall result\*\* \| \*\*([A-Z]+)\*\* \|$", text, re.M):
+        summary.append({"type": "result", "text": "Overall result", "grade": m[1]})
+    sections, cur = [], None
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        l = lines[i]
+        i += 1
+        if l.startswith("## "):
+            title = l[3:].strip()
+            cur = None if title in ("Results", "Notes") else {"title": title, "entries": []}
+            if cur:
+                sections.append(cur)
+            continue
+        if cur is None:
+            continue
+        m = re.fullmatch(r"\*\*(.+)\*\*", l)
+        if m and i + 1 < len(lines) and lines[i + 1].startswith("```"):
+            body = []
+            i += 2
+            while i < len(lines) and not lines[i].startswith("```"):
+                body.append(lines[i])
+                i += 1
+            i += 1
+            cur["entries"].append({"type": "dump", "key": m[1], "text": "\n".join(body) + "\n"})
+            continue
+        e = parse_md_entry(l)
+        if e:
+            cur["entries"].append(e)
+    if summary and not any(s["title"] == "Summary" for s in sections):
+        sections.append({"title": "Summary", "entries": summary})
+    return {"version": version, "sections": sections}
+
+
+def parse_md_entry(l):
+    for prefix, kind in (("  - hint: ", "hint"), ("  - explanation: ", "explain")):
+        if l.startswith(prefix):
+            return {"type": kind, "text": l[len(prefix):]}
+    if m := re.fullmatch(r"  - (.+?): `(.*)`", l):
+        return {"type": "value", "key": m[1], "text": m[2]}
+    if m := re.fullmatch(r"- native: `(.*)`", l):
+        return {"type": "native", "text": m[1]}
+    if m := re.fullmatch(r"- \*\*(.+): (\w+)\*\*", l):
+        return {"type": "result", "text": m[1], "grade": m[2]}
+    if l.startswith("- OK: "):
+        return {"type": "ok", "text": l[6:]}
+    if l.startswith("- **WARNING:** "):
+        return {"type": "warn", "text": l[15:]}
+    if l.startswith("- **FAIL:** "):
+        return {"type": "fail", "text": l[12:]}
+    if l.startswith("- "):
+        return {"type": "info", "text": l[2:]}
+    return None
+
+
+# ---------------------------------------------------------------- drawing ----
+
 def seg(t, fg=FG, bg=None, bold=False):
     return (t, fg, bg, bold)
 
+
+BADGE = {
+    "PERFECT": (BLACK, CYAN),
+    "EXCELLENT": (BLACK, GREEN),
+    "GOOD": (BLACK, GREEN),
+    "ACCEPTABLE": (BLACK, YELLOW),
+    "FAIL": (WHITE, RED),
+}
+
+
 class Console:
+    """Collects lines in the same formats as src/ui.rs."""
+
     def __init__(self):
         self.lines = []
+
     def raw(self, *segs):
         self.lines.append(list(segs))
-    def blank(self):
-        self.raw()
+
     def header(self, t):
-        self.blank()
+        self.raw()
         self.raw(seg(f"== {t} ==", BCYAN, bold=True))
-    def info(self, m):
-        self.raw(seg("[i]", CYAN), seg(" " + m))
-    def ok(self, m):
-        self.raw(seg("[ OK ]", BLACK, GREEN), seg(" " + m))
-    def kv(self, k, v):
-        self.raw(seg("       "), seg(f"{k + ':':<22}", DIM), seg(" " + v))
-    def explain(self, t):
-        self.raw(seg("       "), seg("i", CYAN), seg(" " + t, DIM))
-    def native(self, t):
-        self.raw(seg(t, DIM))
-    def result(self, name, grade):
-        bg = {"PERFECT": CYAN, "GOOD": GREEN, "EXCELLENT": GREEN}[grade]
-        self.raw(seg("[i]", CYAN), seg(f" {name}: "), seg(f" {grade} ", BLACK, bg))
-    def dump_title(self, t):
-        self.raw(seg("       "), seg(t, CYAN))
-    def dump_line(self, t):
-        self.raw(seg("       "), seg(t, DIM))
+
+    def entry(self, e):
+        k, t = e["type"], e.get("text", "")
+        if k == "info":
+            self.raw(seg("[i]", CYAN), seg(" " + t))
+        elif k == "ok":
+            self.raw(seg("[ OK ]", BLACK, GREEN), seg(" " + t))
+        elif k == "warn":
+            self.raw(seg("[WARN]", BLACK, YELLOW), seg(" " + t))
+        elif k == "fail":
+            self.raw(seg("[FAIL]", WHITE, RED, True), seg(" " + t))
+        elif k == "hint":
+            self.raw(seg("       "), seg("->", YELLOW), seg(" " + t))
+        elif k == "value":
+            self.raw(seg("       "), seg(f"{e['key'] + ':':<22}", DIM), seg(" " + t))
+        elif k == "explain":
+            self.raw(seg("       "), seg("i", CYAN), seg(" " + t, DIM))
+        elif k == "note":
+            self.raw(seg("       " + t))
+        elif k == "native":
+            self.raw(seg(t, DIM))
+        elif k == "result":
+            fg, bg = BADGE.get(e["grade"], (BLACK, GREEN))
+            self.raw(seg("[i]", CYAN), seg(f" {t}: "), seg(f" {e['grade']} ", fg, bg))
+        elif k == "dump":
+            self.dump(e, None)
+
+    def dump(self, e, max_rows):
+        title = e["key"]
+        if "(0x000-0x1ff)" in title:
+            title += " (512 bytes)"
+        self.raw(seg("       "), seg(title, CYAN))
+        rows = e["text"].splitlines()
+        for r in rows[:max_rows] if max_rows else rows:
+            self.raw(seg("       "), seg(r, DIM))
 
     def wrapped(self):
         """Hard-wrap at COLS like a terminal does."""
@@ -93,22 +211,20 @@ class Console:
             cur, n = [], 0
             for t, fg, bg, b in line:
                 while t:
-                    room = COLS - n
-                    if room == 0:
+                    if n == COLS:
                         out.append(cur)
                         cur, n = [], 0
-                        room = COLS
-                    piece, t = t[:room], t[room:]
+                    piece, t = t[: COLS - n], t[COLS - n:]
                     cur.append((piece, fg, bg, b))
                     n += len(piece)
             out.append(cur)
         return out
 
     def save(self, path):
+        while self.lines and not self.lines[0]:
+            self.lines.pop(0)
         rows = self.wrapped()
-        w = int(PAD * 2 + CW * COLS)
-        h = PAD * 2 + LH * len(rows)
-        img = Image.new("RGB", (w, h), BG)
+        img = Image.new("RGB", (int(PAD * 2 + CW * COLS), PAD * 2 + LH * len(rows)), BG)
         d = ImageDraw.Draw(img)
         for i, row in enumerate(rows):
             x, y = PAD, PAD + i * LH
@@ -124,123 +240,101 @@ class Console:
         print(path, img.size, len(rows), "rows")
 
 
-# ---- 1. hardware diagnosis (Steps 2-5 with the firmware summary) -----------
-c = Console()
-c.header("Step 2/5 · USB connection (FTDI FT60x bridge)")
-c.ok("FT601 found: FTDI FT601 USB 3.0 Bridge Device")
-c.kv("driver", "FTDIBUS3")
-c.header("Step 3/5 · Connect to FPGA")
-c.info("Opening 'fpga'…")
-c.native("DEVICE: FPGA: Enigma X1 PCIe gen1 x1 [300,25,500] [v4.13,b500] [ASYNC,NORM,FWCUST]")
-c.explain("[300,25,500]: LeechCore's read, write and probe delays in µs (300 / 25 / 500). [v4.13,b500]: "
-          "firmware v4.13, card enumerated by the target at b5:00.0. [ASYNC,NORM,FWCUST]: ASYNC = "
-          "asynchronous read engine (fast); NORM = normal read algorithm; FWCUST = firmware uses a "
-          "custom PCIe vendor/device ID, not the stock 10ee:0666.")
-c.ok("Connected (device type: fpga)")
-c.kv("LeechCore version", "2.23.5")
-c.kv("board profile", "Enigma X1 (id 9)")
-c.kv("firmware version", "v4.13")
-c.kv("PCIe device id", "b5:00.0")
-c.kv("read algorithm", "normal")
-c.kv("max phys address", "0x8bf800000 (~34.99 GiB)")
-c.kv("firmware PCIe ID", "15b7:5011 rev 01, class 010802 (NVMe controller)")
-c.kv("subsystem ID", "15b7:5011")
-c.explain("Custom firmware: it presents this ID to the target instead of the stock 10ee:0666 "
-          "(shown by LeechCore as FWCUST).")
-c.kv("PCIe link (PHY)", "gen1 x1, link up: yes")
-c.kv("gen2", "gen1 only: the card/firmware doesn't offer gen2 (the target slot supports it)")
-c.explain("gen1 x1 carries about 250 MB/s, more than the FT601 USB 3 bridge (~200 MB/s), so the "
-          "link is not what limits speed.")
-c.header("Step 4/5 · PCIe link to target")
-c.ok("Link up, card enumerated by target at b5:00.0")
-c.header("Step 5/5 · Raw DMA read of target memory")
-c.kv("pages read", "8/8")
-c.ok("DMA reads return real data.")
-c.lines.pop(0)
-c.save(OUT + "/diagnose.png")
+# ---------------------------------------------------------------- images -----
 
-# ---- 2. firmware details ----------------------------------------------------
-c = Console()
-c.header("Firmware details")
-c.info("Read-only: DMA Doctor only uses LeechCore's read commands here.")
-c.info("Decoded from the Xilinx PCIe core's own configuration space:")
-c.explain("These are the core's registers. Values the firmware sets in its shadow configuration "
-          "space (below) are not merged in, and the target may be answered with those instead, so "
-          "this is not necessarily what the target sees.")
-c.kv("vendor:device", "15b7:5011 rev 01, class 010802 (NVMe controller)")
-c.kv("subsystem", "15b7:5011")
-c.kv("command / status", "0x0400 / 0x0010 (core register: memory decode off, bus master off)")
-c.explain("Off here does not by itself mean DMA is blocked: PCILeech firmware issues its reads "
-          "from its own logic. The raw DMA read in Step 5 shows whether reads work.")
-c.kv("header type", "0x00")
-c.kv("BAR0", "0x71ffc004 (memory 64-bit)")
-c.kv("capability @0x040", "Power Management (id 0x1)")
-c.kv("capability @0x050", "MSI (id 0x5)")
-c.kv("capability @0x070", "PCI Express (id 0x10)")
-c.kv("capability @0x0b0", "MSI-X (id 0x11)")
-c.kv("capability @0x100", "Advanced Error Reporting (id 0x1)")
-c.kv("link (config space)", "max gen1 x1, current gen1 x1")
-c.kv("PHY", "link up yes, gen1 x1 (initial width code 1), lane reversal 0")
-c.kv("PHY LTSSM state", "0x16 (L0: link active)")
-c.kv("gen2", "gen1 only: the card/firmware doesn't offer gen2 (the target slot supports it)")
-c.kv("gen2 PHY bits", "link gen2-capable: no, target advertises gen2: yes")
-c.kv("hot reset received", "no")
-c.kv("LeechCore delays (µs)", "read 300, write 25, probe read 500, probe write 150")
-c.kv("LeechCore transfer limits", "max RX 114688 bytes, max TX 1008 bytes, probe max pages 1024, retry on error 1")
-c.kv("shadow config space", "129 non-zero byte(s) set by the firmware")
-c.dump_title("PCIe configuration space, Xilinx core's own (0x000-0x1ff) (512 bytes)")
-for l in [
-    "0000  b7 15 11 50 00 04 10 00 01 02 08 01 10 00 00 00  ...P............",
-    "0010  04 c0 ff 71 00 00 00 00 00 00 00 00 00 00 00 00  ...q............",
-    "0020  00 00 00 00 00 00 00 00 00 00 00 00 b7 15 11 50  ...............P",
-    "0030  00 00 00 00 40 00 00 00 00 00 00 00 ff 01 00 00  ....@...........",
-    "0040  01 50 02 c0 00 00 00 64 00 00 00 00 00 00 00 00  .P.....d........",
-    "0050  05 70 8a 00 00 00 00 00 00 00 00 00 00 00 00 00  .p..............",
-    "0070  10 b0 01 00 a0 0f 00 00 10 28 09 00 11 6c 23 00  .........(...l#.",
-]:
-    c.dump_line(l)
-c.lines.pop(0)
-c.save(OUT + "/firmware.png")
+def section(report, prefix):
+    for s in report["sections"]:
+        if s["title"].startswith(prefix):
+            return s
+    sys.exit(f"Report has no '{prefix}' section: export it from a Full check on a working card.")
 
-# ---- 3. MemProcFS, benchmarks, summary --------------------------------------
-c = Console()
-c.header("MemProcFS initialization")
-c.info("Starting vmm with: -device fpga -waitinitialize -norefresh -printf -disable-symbolserver")
-c.native("Initialized 64-bit Windows 10.0.26100")
-c.ok("DMA initialization")
-c.kv("vmm version", "5.19.6")
-c.info("Retrieving physical memory map…")
-c.ok("Memory map: 5 ranges, 31.75 GiB of RAM")
-c.info("Locating process explorer.exe…")
-c.ok("Process explorer.exe found (PID 9420)")
-c.ok("Enumerated 387 modules")
-c.header("Latency test · 4 KiB reads · 10 s")
-for k, v in [("total reads", "49989"), ("failed reads", "0 (0.000%)"), ("reads / second", "4999"),
-             ("fastest read", "143 µs"), ("slowest read", "735 µs"), ("average read", "200 µs")]:
-    c.kv(k, v)
-c.result("Latency test", "GOOD")
-c.header("Throughput test · 16 MiB reads · 10 s")
-for k, v in [("total reads", "119"), ("failed reads", "0 (0.000%)"), ("data read", "1.86 GiB"),
-             ("throughput", "199.6 MB/s")]:
-    c.kv(k, v)
-c.result("Throughput test", "PERFECT")
-c.header("Stress test · 16 MiB reads × 8 threads")
-c.info("Running for 60 s…")
-c.raw(seg("Press 'Q' to stop early", YELLOW))
-c.raw(seg("     60 / 60 s   reads     714   failed     0     199.7 MB/s   "))
-c.info("Ending test…")
-for k, v in [("duration", "60.7 s"), ("total reads", "722"), ("failed reads", "0"),
-             ("throughput", "199.7 MB/s"), ("slowest read", "694.28 ms")]:
-    c.kv(k, v)
-c.explain("8 threads share 200 MB/s, so a single 16 MiB read takes about 672 ms. The slowest read "
-          "is in line with that; only reads over 2 s count as stalls.")
-c.result("Stress test", "PERFECT")
-c.header("Summary")
-c.result("Hardware diagnosis", "PERFECT")
-c.result("Latency test", "GOOD")
-c.result("Throughput test", "PERFECT")
-c.result("Stress test", "PERFECT")
-c.blank()
-c.result("Overall result", "GOOD")
-c.lines.pop(0)
-c.save(OUT + "/benchmarks.png")
+
+def draw_diagnose(report, out):
+    c = Console()
+    for prefix in ("Step 2/5", "Step 3/5", "Step 4/5", "Step 5/5"):
+        s = section(report, prefix)
+        c.header(s["title"])
+        for e in s["entries"]:
+            c.entry(e)
+    c.save(os.path.join(out, "diagnose.png"))
+
+
+def draw_firmware(report, out):
+    c = Console()
+    s = section(report, "Firmware details")
+    c.header(s["title"])
+    entries = s["entries"]
+    for e in entries:
+        if e["type"] == "dump":
+            break
+        c.entry(e)
+    for e in entries:
+        if e["type"] == "dump" and "configuration space" in e["key"] and "Shadow" not in e["key"]:
+            c.dump(e, CONFIG_DUMP_ROWS)
+            break
+    c.save(os.path.join(out, "firmware.png"))
+
+
+def progress_line(stress):
+    """Estimate the last live progress line from the stress test's totals."""
+    v = {e.get("key"): e["text"] for e in stress["entries"] if e["type"] == "value"}
+    running = next((e["text"] for e in stress["entries"] if e["text"].startswith("Running for ")), "")
+    m = re.search(r"(\d+) s", running)
+    secs = int(m[1]) if m else 60
+    duration = float(v.get("duration", f"{secs} s").split()[0])
+    reads = int(v.get("total reads", "0"))
+    shown = int(reads * secs / duration) if duration else reads
+    failed = v.get("failed reads", "0").split()[0]
+    mbps = float(v.get("throughput", "0 MB/s").split()[0])
+    return f"  {secs:>5} / {secs} s   reads {shown:>7}   failed {failed:>5}   {mbps:>7.1f} MB/s   "
+
+
+def draw_benchmarks(report, out):
+    c = Console()
+    titles = [s["title"] for s in report["sections"]]
+    start = titles.index(section(report, "MemProcFS initialization")["title"])
+    for s in report["sections"][start:]:
+        if s["title"] in ("Diagnosis", "Notes"):
+            continue
+        c.header(s["title"])
+        skip_explain = False
+        for e in s["entries"]:
+            if e["type"] == "native" and e["text"].startswith("[SYMBOL]"):
+                skip_explain = True
+                continue
+            if skip_explain and e["type"] == "explain":
+                skip_explain = False
+                continue
+            skip_explain = False
+            if s["title"] == "Summary" and e["type"] == "result" and e["text"] == "Overall result":
+                c.raw()
+            c.entry(e)
+            if s["title"].startswith("Stress test") and e["type"] == "info" and e["text"].startswith("Running for "):
+                c.raw(seg("Press 'Q' to stop early", YELLOW))
+                c.raw(seg(progress_line(s)))
+        if s["title"] == "Summary":
+            break
+    c.save(os.path.join(out, "benchmarks.png"))
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    report = read_report(sys.argv[1])
+    out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "docs", "images"
+    )
+    # Check every section first, so an unsuitable report writes nothing.
+    for prefix in ("Step 2/5", "Step 3/5", "Step 4/5", "Step 5/5", "Firmware details",
+                   "MemProcFS initialization", "Latency test", "Throughput test",
+                   "Stress test", "Summary"):
+        section(report, prefix)
+    os.makedirs(out, exist_ok=True)
+    print(f"DMA Doctor v{report['version']} report")
+    draw_diagnose(report, out)
+    draw_firmware(report, out)
+    draw_benchmarks(report, out)
+
+
+if __name__ == "__main__":
+    main()
