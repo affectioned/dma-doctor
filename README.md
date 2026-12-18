@@ -26,9 +26,11 @@ online). The code is a from-scratch Rust implementation that adds staged hardwar
 ## Quick start
 
 1. Download the build for your OS from **Releases**:
-   - **Windows:** `dma-doctor-windows-x64-standalone.exe`. One file, just run it.
+   - **Windows:** `dma-doctor-windows-x64.zip` (recommended). Unzip it and run `dma-doctor.exe`.
+     The single-file `dma-doctor-windows-x64-standalone.exe` also works, but see
+     [Antivirus false positives](#antivirus-false-positives) first.
    - **Linux:** `dma-doctor-linux-x64-standalone`, then `chmod +x` it and run it with `sudo` (or install the udev rule below).
-   - Prefer a folder with the DLLs next to the exe? Use the `.zip` / `.tar.gz` builds.
+     The `.tar.gz` holds the same thing as a folder.
 2. Connect the card: PCIe side in the **target** PC (powered on), USB side to a
    **USB 3** port of the PC running this tool.
 3. Run it. Without arguments you get an interactive menu. Pick **Full check**.
@@ -86,6 +88,23 @@ Grades are heuristics for FT601 (USB 3) boards. You can tune them in `src/bench.
 
 Any failed reads lower the grade. More than 1 % failed reads is a FAIL. Throughput under ~45 MB/s
 usually means a USB 2.0 connection.
+
+## Antivirus false positives
+
+Microsoft Defender currently flags the **unsigned single-file** Windows build as
+`Trojan:Win32/RemcosRAT.Z!MTB`. This is a machine-learning false positive. An
+unsigned exe that unpacks DLLs into `%LOCALAPPDATA%` and loads them looks like a
+malware dropper to the heuristic, even though here the DLLs are the official
+MemProcFS libraries. The `.zip` build does the same work without unpacking anything
+and is not flagged.
+
+- Every release is built by GitHub Actions from the tagged commit, and its
+  `SHA256SUMS.txt` lets you check that your download matches.
+- Release builds are Authenticode-signed once signing is configured (see
+  [docs/SIGNING.md](docs/SIGNING.md)). Signed builds are far less likely to be flagged.
+- False positives are reported to Microsoft at
+  <https://www.microsoft.com/wdsi/filesubmission> ("Software developer", "Incorrectly detected").
+- Don't turn off your antivirus. If you'd rather not add an exclusion, use the `.zip` build.
 
 ## Linux notes
 

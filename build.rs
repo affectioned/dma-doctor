@@ -33,7 +33,40 @@ const UNIX_FILES: &[&str] = &[
     "info.db",
 ];
 
+/// Embed a version resource and application manifest in the Windows exe, so
+/// the binary identifies itself (Properties > Details, SmartScreen, AV
+/// reputation systems) instead of being an anonymous unsigned PE.
+fn windows_resources() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    println!("cargo:rerun-if-changed=packaging/windows/dma-doctor.manifest");
+    let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let mut res = winresource::WindowsResource::new();
+    res.set_manifest_file("packaging/windows/dma-doctor.manifest")
+        .set("ProductName", "DMA Doctor")
+        .set(
+            "FileDescription",
+            "DMA Doctor - PCILeech FPGA DMA card troubleshooter",
+        )
+        .set("CompanyName", "dma-doctor contributors")
+        .set("LegalCopyright", "MIT License - dma-doctor contributors")
+        .set("OriginalFilename", "dma-doctor.exe")
+        .set("InternalName", "dma-doctor")
+        .set(
+            "Comments",
+            "Open source: https://github.com/affectioned/dma-doctor",
+        )
+        .set("ProductVersion", &version)
+        .set("FileVersion", &version);
+    if let Err(e) = res.compile() {
+        // Missing rc.exe (Windows SDK) should not break a developer build.
+        println!("cargo:warning=could not embed Windows resources: {e}");
+    }
+}
+
 fn main() {
+    windows_resources();
     println!("cargo:rerun-if-env-changed=DMA_DOCTOR_BUNDLE_DIR");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("bundle_files.rs");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

@@ -50,14 +50,38 @@ jobs:
           DMA_DOCTOR_BUNDLE_DIR="$PWD/dist/dma-doctor-${{ matrix.name }}" cargo build --release
           cp "target/release/${{ matrix.exe }}" "dist/standalone-${{ matrix.exe }}"
 
-      # 2) Portable archive: small executable with the libraries next to it.
-      - name: Build portable archive
+      # 2) Portable build: small executable with the libraries next to it.
+      - name: Build portable executable
         shell: bash
         run: |
           touch build.rs   # force build.rs to re-run without the bundle
           cargo build --release
+          cp "target/release/${{ matrix.exe }}" "dist/dma-doctor-${{ matrix.name }}/"
+
+      # 3) Authenticode-sign both Windows executables with Azure Trusted Signing.
+      #    Skipped until the AZURE_* secrets / vars below are configured; unsigned
+      #    builds are often flagged by antivirus machine-learning heuristics.
+      - name: Sign Windows executables
+        if: runner.os == 'Windows' && vars.SIGNING_ENABLED == 'true'
+        uses: azure/trusted-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: dist
+          files-folder-filter: exe
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Package
+        shell: bash
+        run: |
           PKG="dma-doctor-${{ matrix.name }}"
-          cp "target/release/${{ matrix.exe }}" "dist/$PKG/"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "$PKG.zip" "$PKG" > /dev/null
@@ -95,8 +119,8 @@ jobs:
 
             | Download | What it is |
             |---|---|
-            | `dma-doctor-windows-x64-standalone.exe` | Single file — just run it. Unpacks MemProcFS to `%LOCALAPPDATA%\dma-doctor` on first start. |
-            | `dma-doctor-windows-x64.zip` | Portable folder: exe + MemProcFS DLLs side by side. |
+            | `dma-doctor-windows-x64.zip` | **Recommended for Windows.** Portable folder: exe + MemProcFS DLLs side by side. |
+            | `dma-doctor-windows-x64-standalone.exe` | Single file. Unpacks MemProcFS to `%LOCALAPPDATA%\dma-doctor` on first start. Unsigned builds may be flagged by Defender (false positive, see README). |
             | `dma-doctor-linux-x64-standalone` | Single file for Linux (`chmod +x`, needs `libusb-1.0`). |
             | `dma-doctor-linux-x64.tar.gz` | Portable folder for Linux, includes the udev rule. |
 
