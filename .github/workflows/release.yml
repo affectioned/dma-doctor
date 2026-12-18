@@ -99,9 +99,11 @@ jobs:
 
             | Download | What it is |
             |---|---|
-            | `dma-doctor-windows-x64.zip` | **Recommended for Windows.** Portable folder: exe + MemProcFS DLLs side by side. |
-            | `dma-doctor-windows-x64-standalone.exe` | Single file. Unpacks MemProcFS to `%LOCALAPPDATA%\dma-doctor` on first start. Unsigned builds may be flagged by Defender (false positive, see README). |
+            | `dma-doctor-windows-x64.zip` | **Recommended for Windows.** Unzip and run `dma-doctor.exe`. The exe sits next to the MemProcFS DLLs. |
+            | `dma-doctor-windows-x64-standalone.exe` | Single file. Unpacks MemProcFS to `%LOCALAPPDATA%\dma-doctor` on first start. ⚠️ Microsoft Defender currently flags this unsigned build as `Trojan:Win32/RemcosRAT.Z!MTB`, a machine-learning false positive ([details](https://github.com/affectioned/dma-doctor#antivirus-false-positives)). Use the `.zip` instead. |
             | `dma-doctor-linux-x64-standalone` | Single file for Linux (`chmod +x`, needs `libusb-1.0`). |
             | `dma-doctor-linux-x64.tar.gz` | Portable folder for Linux, includes the udev rule. |
+
+            Check your download against `SHA256SUMS.txt`. Every file was built by GitHub Actions from the tagged commit.
 
             Bundles MemProcFS/LeechCore (AGPL-3.0, © Ulf Frisk, source: https://github.com/ufrisk/MemProcFS) and the FTDI D3XX library; license texts are in the archives under `third-party/`.
