@@ -177,6 +177,29 @@ pub fn scan() -> Result<Vec<UsbDevice>, String> {
     }
     // SAFETY: set came from SetupDiGetClassDevsW.
     unsafe { SetupDiDestroyDeviceInfoList(set) };
+    // Windows lists the chip twice: the USB composite parent (usbccgp) and the
+    // FTDI interface below it. Hide a healthy parent when its interface is listed.
+    let has_interface = |pid: u16| {
+        out.iter().any(|d| {
+            d.pid == pid
+                && !d
+                    .driver
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("usbccgp"))
+        })
+    };
+    let keep: Vec<bool> = out
+        .iter()
+        .map(|d| {
+            let parent = d
+                .driver
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case("usbccgp"));
+            !(parent && d.problem.is_none() && has_interface(d.pid))
+        })
+        .collect();
+    let mut keep = keep.into_iter();
+    out.retain(|_| keep.next().unwrap_or(true));
     Ok(out)
 }
 

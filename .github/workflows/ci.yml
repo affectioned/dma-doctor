@@ -26,6 +26,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
       - run: cargo build --release
       - name: Smoke test (no card attached, libraries absent -> exit code 2)
         shell: bash

@@ -463,6 +463,16 @@ pub fn stress_test(s: &Session, secs: u64, allow_quit: bool) -> Grade {
         format!("{:.1} MB/s", b as f64 / 1e6 / elapsed.max(0.001)),
     );
     ui::kv("slowest read", ui::fmt_duration_us(max.as_secs_f64() * 1e6));
+    let mbps = b as f64 / 1e6 / elapsed.max(0.001);
+    if r > 0 && mbps > 0.0 && max < limits::STALL {
+        // All threads share the link, so one read waits for the others' data too.
+        let expected_ms = (STRESS_THREADS * THROUGHPUT_READ) as f64 / 1e6 / mbps * 1e3;
+        ui::explain(&format!(
+            "{STRESS_THREADS} threads share {mbps:.0} MB/s, so a single 16 MiB read can take about \
+             {expected_ms:.0} ms. That is expected; only reads over {} s count as stalls.",
+            limits::STALL.as_secs()
+        ));
+    }
 
     let rate = if r == 0 { 1.0 } else { f as f64 / r as f64 };
     let mut g = if r == 0 || rate > 0.001 {

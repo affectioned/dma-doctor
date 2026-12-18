@@ -69,8 +69,49 @@ pub fn capture_native<R>(f: impl FnOnce() -> R) -> R {
     for l in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         report::push(Kind::Native, l, None);
         line(format!("{}", style(l).dim()));
+        if let Some(text) = explain_native(l) {
+            explain(&text);
+        }
     }
     r
+}
+
+/// Plain-language explanation for native LeechCore / MemProcFS lines that look
+/// alarming but are usually harmless.
+fn explain_native(l: &str) -> Option<String> {
+    if l.contains("FPGA read outcomes") {
+        let field = |name: &str| -> u64 {
+            l.split([' ', '[', ']', ','])
+                .find_map(|t| t.strip_prefix(&format!("{name}=")))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+        };
+        let (ur, exhausted, protocol) = (field("ur"), field("exhausted"), field("protocol"));
+        if exhausted > 0 || protocol > 0 {
+            return Some(format!(
+                "LeechCore counted {exhausted} read(s) that failed after all retries and {protocol} \
+                 protocol error(s). That points at an unstable USB or PCIe link; \
+                 see the failed-read counts in the tests."
+            ));
+        }
+        if ur > 0 {
+            return Some(format!(
+                "ur={ur}: the target answered \"unsupported request\" for addresses that are not \
+                 RAM (device memory or gaps that LeechCore probes). This is normal and not a card \
+                 fault; only failed reads in the tests count."
+            ));
+        }
+        return None;
+    }
+    if l.contains("Unable to download kernel symbols") {
+        return Some(
+            "Expected: DMA Doctor keeps the Microsoft symbol server off by default, so MemProcFS \
+             uses its offline symbol database. The DMA tests don't need full symbols. Only if \
+             the process lookup below fails, try --symbol-server."
+                .to_string(),
+        );
+    }
+    None
 }
 
 mod native_capture {
@@ -198,6 +239,16 @@ pub fn kv(key: &str, value: impl Display) {
 }
 
 /// Plain indented text that is also kept in the report.
+/// Background for the line above it: why a value that looks bad is expected.
+pub fn explain(text: &str) {
+    report::push(Kind::Explain, text, None);
+    line(format!(
+        "       {} {}",
+        style("i").cyan(),
+        style(text).dim()
+    ));
+}
+
 pub fn note(text: &str) {
     report::push(Kind::Note, text, None);
     line(format!("       {text}"));
@@ -259,5 +310,44 @@ pub fn fmt_bytes(b: u64) -> String {
         format!("{:.1} MiB", f / MB)
     } else {
         format!("{b} bytes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_native;
+
+    #[test]
+    fn unsupported_requests_are_explained_as_normal() {
+        let l = "FPGA read outcomes [first_failed=20, ur=20, ca=0, retry=0, recovered=0, exhausted=0, protocol=0]";
+        let e = explain_native(l).expect("explanation");
+        assert!(e.starts_with("ur=20:"), "{e}");
+        assert!(e.contains("normal"), "{e}");
+    }
+
+    #[test]
+    fn exhausted_reads_are_not_called_normal() {
+        let l = "FPGA read outcomes [first_failed=3, ur=0, ca=0, retry=9, recovered=6, exhausted=3, protocol=1]";
+        let e = explain_native(l).expect("explanation");
+        assert!(e.contains("3 read(s)") && e.contains("1 protocol"), "{e}");
+        assert!(!e.contains("normal"), "{e}");
+    }
+
+    #[test]
+    fn clean_outcomes_need_no_explanation() {
+        let l = "FPGA read outcomes [first_failed=0, ur=0, ca=0, retry=0, recovered=0, exhausted=0, protocol=0]";
+        assert!(explain_native(l).is_none());
+    }
+
+    #[test]
+    fn symbol_download_failure_is_explained_once() {
+        let lines = [
+            "[SYMBOL]   Functionality may be limited. Extended debug information disabled.",
+            "[SYMBOL]   Partial offline fallback symbols in use.",
+            "[SYMBOL]   Reason: Unable to download kernel symbols to cache from Symbol Server.",
+            "Initialized 64-bit Windows 10.0.26100",
+        ];
+        let n = lines.iter().filter_map(|l| explain_native(l)).count();
+        assert_eq!(n, 1);
     }
 }

@@ -26,6 +26,8 @@ pub enum Kind {
     Result,
     /// Text printed by the native LeechCore / MemProcFS libraries.
     Native,
+    /// Why the line above is expected / harmless.
+    Explain,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -242,6 +244,7 @@ pub fn to_markdown(r: &Report) -> String {
                 Kind::Warn => format!("- **WARNING:** {}", e.text),
                 Kind::Fail => format!("- **FAIL:** {}", e.text),
                 Kind::Hint => format!("  - hint: {}", e.text),
+                Kind::Explain => format!("  - explanation: {}", e.text),
                 Kind::Value => format!("  - {}: `{}`", e.key.as_deref().unwrap_or(""), e.text),
                 Kind::Note => format!("- {}", e.text),
                 Kind::Result => format!("- **{}: {}**", e.text, e.grade.unwrap_or("?")),
